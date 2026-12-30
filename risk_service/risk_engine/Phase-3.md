@@ -56,10 +56,10 @@ All seven shared request examples ran. The ordinary logout fixture yielded 47.14
 From risk_service with the pinned Python environment active, use the original prepared data and Phase 2 models. The package destination must be new. The preparation step is needed once. The existing local checkout used the Phase 1 tables in work/phase1-ist.
 
 ```powershell
-python risk_engine/prepare_artifacts.py data/prepared data/benchmark-final data/engine-v1
+python risk_engine/prepare_artifacts.py data/prepared data/benchmark-final data/api-v1
 python -m risk_engine.demo
 python -m pytest -q tests
 python -m pip check
 ```
 
-The tests require local artifacts in data/engine-v1. All 55 tests passed, including four earlier training tests, and all 11 synthetic scenarios replayed successfully. HTTP, SHAP and backend integration are later phases.
+The tests use the current default artifact directory data/api-v1. All 55 tests passed at the Phase 3 milestone, including four earlier training tests, and all 11 synthetic scenarios replayed successfully. HTTP, SHAP and backend integration are later phases.

@@ -27,7 +27,7 @@ def scenario_request(case):
 
 
 if __name__ == "__main__":
-    engine = RiskEngine(ROOT / "data/engine-v1")
+    engine = RiskEngine(ROOT / "data/api-v1")
     report = {"synthetic": True, "policy": POLICY["version"], "results": {}}
     for case in SCENARIOS:
         result = engine.assess(scenario_request(case))

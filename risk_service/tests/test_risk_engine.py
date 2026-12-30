@@ -16,7 +16,7 @@ from risk_engine.history import daily_features, instant, session_vector
 from risk_engine.rules import POLICY, contextual_points, decide
 
 
-ARTIFACTS = ROOT / "data" / "engine-v1"
+ARTIFACTS = ROOT / "data" / "api-v1"
 
 
 @pytest.fixture(scope="module")
