@@ -11,14 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from models.train_models import SERVICE, SESSION_LIMIT, load_data, score
 
 
-def package(kind, prepared, baseline, output, manifest):
+def package_bundle(kind, bundle, sample, output):
     filename = f"{kind}_isolation_forest.joblib"
-    bundle = joblib.load(baseline / filename)
-    x, labels = load_data(prepared, kind, manifest)
-    mask = labels.partition.eq("train") & ~labels.positive
-    if kind == "session":
-        mask &= x.duration_minutes.le(SESSION_LIMIT)
-    sample = x[mask].sample(n=bundle["train_rows"], random_state=bundle["seed"])
     # Confirm the reconstructed sample against the saved calibration before using its bounds.
     np.testing.assert_array_equal(np.sort(-bundle["estimator"].score_samples(sample)), bundle["reference"])
     # A small deterministic background of model inputs only, never user IDs or labels.
@@ -35,6 +29,16 @@ def package(kind, prepared, baseline, output, manifest):
     probe = sample.iloc[:100]
     np.testing.assert_array_equal(score(bundle, probe), score(joblib.load(output / filename), probe))
     print(kind, "training reference and reloaded scores verified")
+
+
+def package(kind, prepared, baseline, output, manifest):
+    bundle = joblib.load(baseline / f"{kind}_isolation_forest.joblib")
+    x, labels = load_data(prepared, kind, manifest)
+    mask = labels.partition.eq("train") & ~labels.positive
+    if kind == "session":
+        mask &= x.duration_minutes.le(SESSION_LIMIT)
+    sample = x[mask].sample(n=bundle["train_rows"], random_state=bundle["seed"])
+    package_bundle(kind, bundle, sample, output)
 
 
 if __name__ == "__main__":
