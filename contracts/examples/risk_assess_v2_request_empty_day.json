@@ -10,6 +10,17 @@
     "sensitivity": "confidential",
     "operation": "download"
   },
+  "context": {
+    "attempted_action": "download",
+    "login_attempts_24h": 2,
+    "failed_logins_24h": 3,
+    "download_requests_10m": 5,
+    "sensitive_requests_10m": 3,
+    "denied_requests_10m": 2,
+    "new_device": true,
+    "after_hours": true,
+    "honeyfile_access": false
+  },
   "history": {
     "daily": {
       "window_start": "2026-12-27T18:30:00Z",

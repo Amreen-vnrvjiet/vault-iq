@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://vaultiq.local/contracts/schemas/risk_assess_response_v2.schema.json",
   "title": "VaultIQ Risk Assessment Response v2.0",
-  "description": "Advisory response payload returned by Risk Intelligence Service (Member 2) to Main API (Member 1). All timestamps must be UTC ISO 8601.",
+  "description": "Advisory response payload returned by Risk Intelligence Service (Member 2) to Main API (Member 1). All timestamps must be UTC ISO 8601. Anomaly scores are bounded to [0, 1] or null; risk_score preserves decimal precision in [0, 100] so decisions use the unrounded score.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -29,15 +29,22 @@
     "model_version": { "type": "string", "minLength": 1, "maxLength": 80 },
     "feature_schema_version": { "type": "string", "minLength": 1, "maxLength": 40 },
     "daily_anomaly_score": {
-      "anyOf": [{ "type": "null" }, { "type": "number" }]
+      "anyOf": [
+        { "type": "null" },
+        { "type": "number", "minimum": 0, "maximum": 1 }
+      ]
     },
     "session_anomaly_score": {
-      "anyOf": [{ "type": "null" }, { "type": "number" }]
+      "anyOf": [
+        { "type": "null" },
+        { "type": "number", "minimum": 0, "maximum": 1 }
+      ]
     },
     "risk_score": {
-      "type": "integer",
+      "type": "number",
       "minimum": 0,
-      "maximum": 100
+      "maximum": 100,
+      "description": "Decimal risk score in [0, 100]. Unrounded value governs threshold decisions."
     },
     "risk_level": {
       "type": "string",

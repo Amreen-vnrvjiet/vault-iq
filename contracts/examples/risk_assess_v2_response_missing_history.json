@@ -2,15 +2,16 @@
   "contract_version": "2.0",
   "request_id": "req_01JEXAMPLE_NO_HISTORY",
   "user_id": "emp_new01",
-  "model_version": "vaultiq-iforest-v1",
+  "model_version": "fixture-mock-v0",
   "feature_schema_version": "v1",
   "daily_anomaly_score": null,
   "session_anomaly_score": null,
-  "risk_score": 70,
-  "risk_level": "high",
-  "recommendation": "restrict",
+  "risk_score": 25.0,
+  "risk_level": "low",
+  "recommendation": "step_up",
   "reason_codes": [
-    "NO_HISTORY"
+    "NO_HISTORY",
+    "SENSITIVE_NO_HISTORY"
   ],
   "explanation": [],
   "assessed_at": "2026-12-29T05:30:01Z"

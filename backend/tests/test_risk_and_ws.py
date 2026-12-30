@@ -62,11 +62,15 @@ def test_v2_json_schemas_are_valid_draft_2020_12() -> None:
     resp_schema = json.loads((SCHEMAS_DIR / "risk_assess_response_v2.schema.json").read_text("utf-8"))
 
     assert req_schema["properties"]["contract_version"]["const"] == "2.0"
+    assert "context" in req_schema["required"]
     assert "history" in req_schema["required"]
     assert "features" not in req_schema["properties"]
+    assert req_schema["$defs"]["historyWindow"]["properties"]["events"]["maxItems"] == 5000
     assert resp_schema["properties"]["contract_version"]["const"] == "2.0"
     assert {"type": "null"} in resp_schema["properties"]["daily_anomaly_score"]["anyOf"]
-    assert {"type": "null"} in resp_schema["properties"]["session_anomaly_score"]["anyOf"]
+    assert {"type": "number", "minimum": 0, "maximum": 1} in resp_schema["properties"]["daily_anomaly_score"]["anyOf"]
+    assert {"type": "number", "minimum": 0, "maximum": 1} in resp_schema["properties"]["session_anomaly_score"]["anyOf"]
+    assert resp_schema["properties"]["risk_score"]["type"] == "number"
 
 
 def test_v2_contract_fixtures_and_semantics() -> None:
@@ -84,7 +88,9 @@ def test_v2_contract_fixtures_and_semantics() -> None:
     assert len({e.session_id for e in session_events}) == 1
     assert logout_resp.daily_anomaly_score is not None
     assert logout_resp.session_anomaly_score is not None
+    assert logout_resp.risk_score == 18.8
     assert logout_resp.recommendation == "allow"
+    assert logout_resp.explanation == []
 
     # 2. Expired last session -> session_anomaly_score=null + DAILY_ONLY
     exp_req = RiskAssessmentRequestV2.model_validate(
@@ -101,9 +107,10 @@ def test_v2_contract_fixtures_and_semantics() -> None:
     assert len({e.session_id for e in exp_events}) == 1
     assert exp_resp.daily_anomaly_score is not None
     assert exp_resp.session_anomaly_score is None
+    assert exp_resp.risk_score == 18.6
     assert "DAILY_ONLY" in exp_resp.reason_codes
 
-    # 3. Missing history on confidential doc -> NO_HISTORY + at least restrict
+    # 3. Missing history on confidential doc with low contextual score -> step_up review hold + SENSITIVE_NO_HISTORY
     miss_req = RiskAssessmentRequestV2.model_validate(
         json.loads((CONTRACTS_DIR / "risk_assess_v2_request_missing_history.json").read_text("utf-8"))
     )
@@ -115,8 +122,11 @@ def test_v2_contract_fixtures_and_semantics() -> None:
     assert miss_req.document.sensitivity == "confidential"
     assert miss_resp.daily_anomaly_score is None
     assert miss_resp.session_anomaly_score is None
+    assert miss_resp.risk_score == 25.0
+    assert miss_resp.risk_level == "low"
     assert "NO_HISTORY" in miss_resp.reason_codes
-    assert miss_resp.recommendation == "restrict"
+    assert "SENSITIVE_NO_HISTORY" in miss_resp.reason_codes
+    assert miss_resp.recommendation == "step_up"
 
     # 4. Weekday IST working-hours cutoffs (07:29:59, 07:30:00, 17:30:00, 17:30:01)
     cut_req = RiskAssessmentRequestV2.model_validate(
@@ -139,7 +149,7 @@ def test_v2_contract_fixtures_and_semantics() -> None:
     assert wknd_login.event_time.astimezone(IST).weekday() == 6  # Sunday
     assert _is_after_hours_ist(wknd_login.event_time) is True
 
-    # 6. Empty completed day -> daily_anomaly_score=null (+ session=null -> NO_HISTORY, restrict on confidential)
+    # 6. Empty completed day with high contextual risk -> NO_HISTORY + high-risk restrict denial (>= 70)
     empty_req = RiskAssessmentRequestV2.model_validate(
         json.loads((CONTRACTS_DIR / "risk_assess_v2_request_empty_day.json").read_text("utf-8"))
     )
@@ -151,6 +161,8 @@ def test_v2_contract_fixtures_and_semantics() -> None:
     assert empty_req.history.session is None
     assert empty_resp.daily_anomaly_score is None
     assert empty_resp.session_anomaly_score is None
+    assert empty_resp.risk_score == 72.0
+    assert empty_resp.risk_level == "high"
     assert "NO_HISTORY" in empty_resp.reason_codes
     assert empty_resp.recommendation == "restrict"
 
@@ -166,6 +178,7 @@ def test_v2_contract_fixtures_and_semantics() -> None:
     assert sum(1 for e in zl_req.history.daily.events if e.event_type == "LOGIN_SUCCESS") == 0
     assert zl_resp.daily_anomaly_score is not None
     assert zl_resp.session_anomaly_score is None
+    assert zl_resp.risk_score == 14.4
     assert "DAILY_ONLY" in zl_resp.reason_codes
 
 
@@ -207,6 +220,51 @@ def test_v2_rejects_invalid_window_bounds_and_session_linkage() -> None:
     no_term["history"]["session"]["events"] = no_term["history"]["session"]["events"][:-1]
     with pytest.raises(Exception):
         RiskAssessmentRequestV2.model_validate(no_term)
+
+    # Future logout timestamp (after request event_time) must be rejected.
+    future_logout = json.loads(json.dumps(logout_raw))
+    future_logout["history"]["session"]["window_end"] = "2027-01-01T00:00:00Z"
+    future_logout["history"]["session"]["events"][-1]["event_time"] = "2027-01-01T00:00:00Z"
+    with pytest.raises(Exception):
+        RiskAssessmentRequestV2.model_validate(future_logout)
+
+    # Mismatched terminal timestamp (!= window_end) must be rejected.
+    mismatch_end = json.loads(json.dumps(logout_raw))
+    mismatch_end["history"]["session"]["events"][-1]["event_time"] = "2026-12-28T09:44:00Z"
+    with pytest.raises(Exception):
+        RiskAssessmentRequestV2.model_validate(mismatch_end)
+
+    # Out-of-order session events must be rejected.
+    unordered = json.loads(json.dumps(logout_raw))
+    evts = unordered["history"]["session"]["events"]
+    evts[1]["event_time"] = "2026-12-28T01:59:00Z"
+    with pytest.raises(Exception):
+        RiskAssessmentRequestV2.model_validate(unordered)
+
+    # Daily window that is not the exact previous completed IST day must be rejected.
+    wrong_day = json.loads(json.dumps(logout_raw))
+    wrong_day["history"]["daily"]["window_start"] = "2026-12-26T18:30:00Z"
+    wrong_day["history"]["daily"]["window_end"] = "2026-12-27T18:30:00Z"
+    with pytest.raises(Exception):
+        RiskAssessmentRequestV2.model_validate(wrong_day)
+
+    # Missing required nullable history key must be rejected.
+    missing_key = json.loads(json.dumps(logout_raw))
+    del missing_key["history"]["session"]
+    with pytest.raises(Exception):
+        RiskAssessmentRequestV2.model_validate(missing_key)
+
+
+def test_v2_rejects_out_of_range_anomaly_scores() -> None:
+    resp_raw = json.loads((CONTRACTS_DIR / "risk_assess_v2_response_logout.json").read_text("utf-8"))
+
+    high_daily = {**resp_raw, "daily_anomaly_score": 1.4}
+    with pytest.raises(Exception):
+        RiskAssessmentResponseV2.model_validate(high_daily)
+
+    neg_session = {**resp_raw, "session_anomaly_score": -0.1}
+    with pytest.raises(Exception):
+        RiskAssessmentResponseV2.model_validate(neg_session)
 
 
 @pytest.fixture()

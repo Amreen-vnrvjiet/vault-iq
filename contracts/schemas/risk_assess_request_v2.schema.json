@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://vaultiq.local/contracts/schemas/risk_assess_request_v2.schema.json",
   "title": "VaultIQ Risk Assessment Request v2.0",
-  "description": "Privacy-minimized request payload sent from Main API (Member 1) to Risk Intelligence Service (Member 2). All timestamps must be UTC ISO 8601; calendar days and working hours are evaluated in Asia/Kolkata (IST).",
+  "description": "Privacy-minimized request payload sent from Main API (Member 1) to Risk Intelligence Service (Member 2). All timestamps must be UTC ISO 8601; calendar days and working hours are evaluated in Asia/Kolkata (IST). Window bounds relative to event_time and event ordering are validated in application code as well as Pydantic schemas.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -13,6 +13,7 @@
     "event_time",
     "event_type",
     "document",
+    "context",
     "history"
   ],
   "properties": {
@@ -49,20 +50,23 @@
     "document": {
       "$ref": "#/$defs/documentMetadata"
     },
+    "context": {
+      "$ref": "#/$defs/requestContext"
+    },
     "history": {
       "type": "object",
       "additionalProperties": false,
       "required": ["daily", "session"],
       "properties": {
         "daily": {
-          "description": "Previous completed Asia/Kolkata (IST) calendar day using half-open [window_start, window_end) bounds (include start, exclude end). Empty events array is valid and yields daily_anomaly_score=null; activity with zero LOGIN_SUCCESS yields measured zeros for login count and after-hours login count. Send null if unavailable, incomplete, or truncated.",
+          "description": "Exact previous completed Asia/Kolkata (IST) calendar day relative to event_time using half-open [window_start, window_end) bounds (include start, exclude end). Empty events array is valid and yields daily_anomaly_score=null; activity with zero LOGIN_SUCCESS yields measured zeros (0, 0). Send null if unavailable, incomplete, or truncated above maxItems.",
           "anyOf": [
             { "type": "null" },
             { "$ref": "#/$defs/historyWindow" }
           ]
         },
         "session": {
-          "description": "Most recently completed session with strictly positive duration (window_end > window_start), including LOGIN_SUCCESS and terminal event (LOGOUT or SESSION_EXPIRED using original expires_at) sharing the same session_id. Do not substitute an older LOGOUT if the latest session expired. Send null if unavailable, incomplete, or truncated.",
+          "description": "Most recently completed session ending no later than event_time, with strictly positive duration (window_end > window_start), ordered events within bounds, exactly one LOGIN_SUCCESS at start and one terminal event (LOGOUT or SESSION_EXPIRED using original expires_at) at end sharing the same session_id. Do not substitute an older LOGOUT if the latest session expired. Send null if unavailable, incomplete, or truncated above maxItems.",
           "anyOf": [
             { "type": "null" },
             { "$ref": "#/$defs/historyWindow" }
@@ -91,6 +95,52 @@
         "operation": {
           "type": "string",
           "enum": ["read", "download"]
+        }
+      }
+    },
+    "requestContext": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Server-generated current-request contextual risk signals used to compute P (outside ML model inputs). Use null for unknown measurements.",
+      "required": [
+        "attempted_action",
+        "login_attempts_24h",
+        "failed_logins_24h",
+        "download_requests_10m",
+        "sensitive_requests_10m",
+        "denied_requests_10m",
+        "new_device",
+        "after_hours",
+        "honeyfile_access"
+      ],
+      "properties": {
+        "attempted_action": {
+          "type": "string",
+          "enum": ["read", "download"]
+        },
+        "login_attempts_24h": {
+          "anyOf": [{ "type": "null" }, { "type": "integer", "minimum": 0 }]
+        },
+        "failed_logins_24h": {
+          "anyOf": [{ "type": "null" }, { "type": "integer", "minimum": 0 }]
+        },
+        "download_requests_10m": {
+          "anyOf": [{ "type": "null" }, { "type": "integer", "minimum": 0 }]
+        },
+        "sensitive_requests_10m": {
+          "anyOf": [{ "type": "null" }, { "type": "integer", "minimum": 0 }]
+        },
+        "denied_requests_10m": {
+          "anyOf": [{ "type": "null" }, { "type": "integer", "minimum": 0 }]
+        },
+        "new_device": {
+          "anyOf": [{ "type": "null" }, { "type": "boolean" }]
+        },
+        "after_hours": {
+          "anyOf": [{ "type": "null" }, { "type": "boolean" }]
+        },
+        "honeyfile_access": {
+          "anyOf": [{ "type": "null" }, { "type": "boolean" }]
         }
       }
     },
@@ -145,6 +195,7 @@
         "window_end": { "$ref": "#/$defs/utcDateTime" },
         "events": {
           "type": "array",
+          "maxItems": 5000,
           "items": { "$ref": "#/$defs/historyEvent" }
         }
       }

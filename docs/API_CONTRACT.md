@@ -43,6 +43,17 @@ Machine-readable JSON Schemas:
     "sensitivity": "confidential",
     "operation": "download"
   },
+  "context": {
+    "attempted_action": "download",
+    "login_attempts_24h": 1,
+    "failed_logins_24h": 0,
+    "download_requests_10m": 1,
+    "sensitive_requests_10m": 1,
+    "denied_requests_10m": 0,
+    "new_device": false,
+    "after_hours": false,
+    "honeyfile_access": false
+  },
   "history": {
     "daily": {
       "window_start": "2026-12-27T18:30:00Z",
@@ -135,15 +146,19 @@ Machine-readable JSON Schemas:
 - `event_time`: **UTC** ISO 8601 timestamp (`Z` or `+00:00`).
 - `event_type`: event being assessed (`document_read_request` or `document_download_request`).
 - `document`: metadata only (`document_id`, `sensitivity`, `operation`); never document bytes or contents.
-- `history`: object containing `daily` and `session`. **Feature aggregation belongs in the Risk Intelligence Service**, not the Main API.
-  - `history.daily`: `null` or `{ window_start, window_end, events }` covering the **previous completed `Asia/Kolkata` (IST) calendar day** relative to `event_time` using **half-open bounds `[window_start, window_end)`** (include `window_start`, exclude `window_end`).
+- `context`: required server-generated current-request contextual risk signals used to compute **`P`** (strictly **outside ML model inputs**).
+  - Fields: `attempted_action` (`read` | `download`), `login_attempts_24h`, `failed_logins_24h`, `download_requests_10m`, `sensitive_requests_10m`, `denied_requests_10m` (non-negative int or `null`), `new_device`, `after_hours`, `honeyfile_access` (bool or `null`).
+  - **Missing-input policy:** Use `null` for any unknown or unmeasured signal (never substitute `0` or `false` for missing data). The risk service applies conservative contextual scoring when key signals are `null`.
+- `history`: object requiring **both** nullable keys `daily` and `session`. **Feature aggregation belongs in the Risk Intelligence Service**, not the Main API.
+  - `history.daily`: `null` or `{ window_start, window_end, events }` covering the **exact previous completed `Asia/Kolkata` (IST) calendar day** relative to `event_time` using **half-open bounds `[window_start, window_end)`** (include `window_start`, exclude `window_end`).
     - A complete day with **no events** (`events: []`) is valid and yields `daily_anomaly_score: null`.
     - A complete day with **activity but zero `LOGIN_SUCCESS` events** yields two measured zeros (`login_count = 0`, `after_hours_login_count = 0`) and is still scored by the daily model.
   - `history.session`: `null` or `{ window_start, window_end, events }` covering the **most recently completed session** for `user_id`.
-    - Must have **strictly positive duration** (`window_end > window_start`).
-    - Must include both its `LOGIN_SUCCESS` event and its terminal event (`LOGOUT` or `SESSION_EXPIRED`), all sharing the same `session_id`.
+    - Must end **no later than `event_time`** (`window_end <= event_time`) and have **strictly positive duration** (`window_end > window_start`).
+    - Events must be ordered non-decreasingly by `event_time`, with `events[0].event_time == window_start` and `events[-1].event_time == window_end`.
+    - Must include **exactly one** `LOGIN_SUCCESS` event at start and **exactly one** terminal event (`LOGOUT` or `SESSION_EXPIRED`) at end, all sharing the same `session_id`.
     - **If the latest completed session expired, do NOT substitute an older `LOGOUT` session.**
-  - Send `null` whenever a history period is unavailable, incomplete, or truncated. Never send partial windows.
+  - **Window size limit:** At most `5000` events per window (`maxItems: 5000`). Send `null` whenever a history period is unavailable, incomplete, or truncated. Never send partial windows.
   - Each item in `events` contains privacy-minimized metadata only: `event_id`, `event_type`, `event_time` (UTC), `session_id`, `device_ref`, `document_id` (nullable), `operation` (nullable), `outcome`, and `reason_code`.
 
 ### 2.3 Event semantics & session lifecycle
@@ -169,63 +184,71 @@ Machine-readable JSON Schemas:
     - `17:30:01` IST (`12:00:01Z`) → after-hours.
   - **Weekends:** All **Saturday and Sunday** logins (in IST) count as **after-hours**, regardless of time of day.
 
-### 2.5 Response: example
+### 2.5 Response: illustrative fixture example
+
+> Sample scores in `contracts/examples/risk_assess_v2_response_*.json` are **illustrative fixtures** (not live ML output).
 
 ```json
 {
   "contract_version": "2.0",
   "request_id": "req_01JEXAMPLE_LOGOUT",
   "user_id": "emp_001",
-  "model_version": "vaultiq-iforest-v1",
+  "model_version": "fixture-mock-v0",
   "feature_schema_version": "v1",
   "daily_anomaly_score": 0.12,
   "session_anomaly_score": 0.18,
-  "risk_score": 19,
+  "risk_score": 18.8,
   "risk_level": "low",
   "recommendation": "allow",
   "reason_codes": [
     "BASELINE_BEHAVIOUR"
   ],
-  "explanation": [
-    {
-      "feature": "distinct_devices",
-      "direction": "decreases_anomaly",
-      "contribution": 0.08
-    }
-  ],
+  "explanation": [],
   "assessed_at": "2026-12-29T05:00:01Z"
 }
 ```
 
-### 2.6 Response semantics & history fallback rules
+### 2.6 Response semantics, scoring formula & fallback rules
 
 - `contract_version`: required literal `"2.0"`.
-- `daily_anomaly_score`: normalized anomaly indicator, or `null` if `history.daily` is unavailable, unusable, or represents a complete day with zero events (`events: []`). A complete day with activity but zero `LOGIN_SUCCESS` events produces measured zeros (`login_count = 0`, `after_hours_login_count = 0`) and is still scored.
-- `session_anomaly_score`: normalized anomaly indicator, or `null` if `history.session` is unavailable or ended with `SESSION_EXPIRED` (never substitute an older `LOGOUT` session).
-- `risk_score`: service-defined 0–100 risk index, not a probability unless calibrated.
-- `risk_level`: `low`, `medium`, or `high`.
-- `recommendation`: `allow`, `step_up`, or `restrict`. This is advisory to Main API.
+- `daily_anomaly_score`: normalized anomaly indicator in **`[0.0, 1.0]`**, or `null` if `history.daily` is unavailable, unusable, or represents a complete day with zero events (`events: []`). A complete day with activity but zero `LOGIN_SUCCESS` events produces measured zeros (`login_count = 0`, `after_hours_login_count = 0`) and is still scored.
+- `session_anomaly_score`: normalized anomaly indicator in **`[0.0, 1.0]`**, or `null` if `history.session` is unavailable or ended with `SESSION_EXPIRED` (never substitute an older `LOGOUT` session).
+- `risk_score`: decimal index in **`[0.0, 100.0]`** (not a probability unless calibrated). **Unrounded score governs threshold decisions.**
+  - Initial scoring formula (pending validation):
+    - With history: **`risk_score = 100 × (0.6A + 0.4P)`**, where `A` is `max(daily_anomaly_score, session_anomaly_score)` when both are present, or the single available score.
+    - Without history: **`risk_score = 100 × P`**.
+    - Both `A` and `P` (contextual risk from `context`) lie in `[0.0, 1.0]`.
+- `risk_level` / `recommendation` / enforcement mapping (initial thresholds pending validation):
+
+| Unrounded `risk_score` | `risk_level` | `recommendation` | Enforcement |
+|---|---|---|---|
+| `< 40` | `low` | `allow` | Continue only after authorization |
+| `40` to `< 70` | `medium` | `step_up` | **Hold for scoped review** |
+| `>= 70` | `high` | `restrict` | **Deny and alert** (never cleared by review) |
+
 - `reason_codes`: stable machine-readable explanation codes, including:
-  - `DAILY_ONLY`: `history.session` is unavailable or ended with `SESSION_EXPIRED`, so scoring used `history.daily` only (`session_anomaly_score: null`).
-  - `NO_HISTORY`: neither usable `history.daily` nor usable `history.session` was available (`daily_anomaly_score: null`, `session_anomaly_score: null`); contextual risk alone was applied.
-- `explanation`: optional feature contributions; their scale and interpretation must be documented.
+  - `DAILY_ONLY`: only `history.daily` is usable (`session_anomaly_score: null`).
+  - `SESSION_ONLY`: only `history.session` is usable (`daily_anomaly_score: null`).
+  - `NO_HISTORY`: neither usable `history.daily` nor usable `history.session` is available (`daily_anomaly_score: null`, `session_anomaly_score: null`); contextual risk `P` alone is used.
+  - `SENSITIVE_NO_HISTORY`: added alongside `NO_HISTORY` when a `confidential` or `restricted` request triggers a minimum **review hold (`step_up`)** even when `risk_score < 40`. The contextual `risk_score` is preserved intact.
+- `explanation`: empty array `[]` for mock/fixture responses, or supported model features with their model and output space clearly documented.
 - `model_version` and `feature_schema_version`: required for traceability.
 - `assessed_at`: **UTC** ISO 8601 timestamp (`Z` or `+00:00`).
 
 **Fallback decision matrix:**
 
-| `history.daily` | `history.session` | `daily_anomaly_score` | `session_anomaly_score` | Required `reason_code` | Sensitivity safeguard |
+| `history.daily` | `history.session` | `daily_anomaly_score` | `session_anomaly_score` | Required `reason_code` | Safeguard |
 |---|---|---|---|---|---|
-| Present (non-empty) | Present (`LOGOUT`, positive duration) | number | number | model codes | Standard policy |
-| Present (non-empty) | `null` or `SESSION_EXPIRED` (no older substitution) | number | `null` | `DAILY_ONLY` | Daily model only |
-| `null` or empty day (`events: []`) | Present (`LOGOUT`, positive duration) | `null` | number | model codes | Session model only |
-| `null` or empty day (`events: []`) | `null` or `SESSION_EXPIRED` (no older substitution) | `null` | `null` | `NO_HISTORY` | Contextual risk only; **`confidential` and `restricted` require at least `restrict`** pending approval or valid history |
+| Present (non-empty) | Present (`LOGOUT`, positive duration) | `[0, 1]` | `[0, 1]` | model codes | Standard formula (`A = max`) |
+| Present (non-empty) | `null` or `SESSION_EXPIRED` (no older substitution) | `[0, 1]` | `null` | `DAILY_ONLY` | Daily model only (`A = daily`) |
+| `null` or empty day (`events: []`) | Present (`LOGOUT`, positive duration) | `null` | `[0, 1]` | `SESSION_ONLY` | Session model only (`A = session`) |
+| `null` or empty day (`events: []`) | `null` or `SESSION_EXPIRED` (no older substitution) | `null` | `null` | `NO_HISTORY` (+ `SENSITIVE_NO_HISTORY` if `confidential`/`restricted`) | `100 × P`; **`confidential`/`restricted` require minimum `step_up` review hold even if `< 40`**. A high-risk denial (`restrict`, `>= 70`) is never cleared by review. |
 
 **Authoritative rule:** Hard denials (unauthenticated, suspended account, default deny, explicit deny, expired rule, unapproved document) **always take precedence**. Main API makes the final access decision and MUST NOT treat `recommendation: allow` as authorization.
 
-## 3. Health endpoint
+## 3. Health & readiness endpoints
 
-`GET /health`
+`GET /health` (liveness) and `GET /api/v1/risk/readiness` (readiness)
 
 Example:
 
@@ -238,7 +261,9 @@ Example:
 }
 ```
 
-Do not expose sensitive configuration or filesystem paths in health output.
+When `GET /api/v1/risk/readiness` reports `model_ready: false` or is unreachable, Main API fails closed with `503 RISK_SERVICE_UNAVAILABLE`. Do not expose sensitive configuration or filesystem paths in health or readiness output.
+
+> **Shared API scope note:** This V1/V2 draft implements agreed V1 enums: `operation` in `{read, download}` and `sensitivity` in `{public, internal, confidential, restricted}`. The broader shared specification mentions `view/download/reshare/delete` and `internal/confidential/restricted`; expanding V1 enums requires joint sign-off and a coordinated schema/UI update.
 
 ## 4. Error responses
 
@@ -519,8 +544,8 @@ Main API must follow this order:
 5. If authorized, call risk service when required.
 6. Map risk recommendation to configured enforcement:
    - `allow`: continue only if authorization already passed.
-   - `step_up`: require additional verification or approval.
-   - `restrict`: deny or temporarily hold request and alert.
+   - `step_up`: **hold for scoped review** or additional verification (includes `SENSITIVE_NO_HISTORY` review holds even when `risk_score < 40`).
+   - `restrict`: **deny and alert** (high-risk `risk_score >= 70`; **never cleared by review**).
 7. If all checks pass, unwrap DEK and decrypt/authenticate.
 8. Deliver document and audit outcome.
 
