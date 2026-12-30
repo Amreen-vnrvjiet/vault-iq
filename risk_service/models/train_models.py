@@ -42,10 +42,10 @@ def load_data(directory, kind, manifest):
     return x, metadata
 
 
-def fit(train, algorithm="iforest"):
+def fit(train, algorithm="iforest", *, trees=100, seed=SEED, max_samples=256):
     if algorithm == "iforest":
-        model = IsolationForest(n_estimators=100, max_samples=min(256, len(train)),
-                                contamination="auto", random_state=SEED, n_jobs=2)
+        model = IsolationForest(n_estimators=trees, max_samples=min(max_samples, len(train)),
+                                contamination="auto", random_state=seed, n_jobs=2)
     else:
         model = make_pipeline(StandardScaler(), LocalOutlierFactor(
             n_neighbors=20, novelty=True, n_jobs=1))
@@ -78,10 +78,10 @@ def score(bundle, frame):
     return (ref.searchsorted(raw, side="left") + ref.searchsorted(raw, side="right")) / (2 * len(ref))
 
 
-def select_threshold(y, values):
+def select_threshold(y, values, fpr_limit=FPR_LIMIT):
     # ROC points group tied scores. Choose maximum recall within the false-positive budget.
     fpr, recall, thresholds = roc_curve(y, values, drop_intermediate=False)
-    eligible = np.flatnonzero(fpr <= FPR_LIMIT)
+    eligible = np.flatnonzero(fpr <= fpr_limit)
     best = eligible[np.argmax(recall[eligible])]
     if not np.isfinite(thresholds[best]):
         raise ValueError("No usable threshold within the validation false-positive budget")
