@@ -325,9 +325,16 @@ def build_risk_context_v2(
     current_device_ref: str,
     attempted_action: Literal["read", "download"],
     event_time: datetime,
-    honeyfile_access: bool | None = False,
+    honeyfile_access: bool | None = None,
+    current_document_sensitivity: SensitivityLevel | None = None,
+    current_event_logged: bool = False,
+    current_outcome: str | None = None,
 ) -> RequestContextV2:
-    """Build server-generated contextual signals for P (outside ML inputs)."""
+    """Build server-generated contextual signals for P (outside ML inputs).
+
+    The 10-minute counters include the current attempt exactly once whether or
+    not its ActivityLog row has already been persisted (`current_event_logged`).
+    """
     now_utc = _as_utc(event_time)
     day_ago = now_utc - timedelta(hours=24)
     ten_min_ago = now_utc - timedelta(minutes=10)
@@ -390,6 +397,17 @@ def build_risk_context_v2(
             ActivityLog.event_time <= now_utc,
         )
     ) or 0
+
+    if not current_event_logged:
+        if attempted_action == "download":
+            download_requests_10m += 1
+        if current_document_sensitivity in (
+            SensitivityLevel.CONFIDENTIAL,
+            SensitivityLevel.RESTRICTED,
+        ):
+            sensitive_requests_10m += 1
+        if current_outcome in ("denied", "restricted"):
+            denied_requests_10m += 1
 
     prior_sessions = db.scalars(select(UserSession).where(UserSession.user_id == user_id)).all()
     prior_devices = {

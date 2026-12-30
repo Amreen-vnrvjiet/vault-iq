@@ -169,6 +169,7 @@ class Document(Base):
     algorithm: Mapped[str] = mapped_column(String(40), default="AES-256-GCM", nullable=False)
     nonce: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     key_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    is_honeyfile: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     status: Mapped[DocumentStatus] = mapped_column(
         Enum(DocumentStatus, native_enum=False, values_callable=lambda e: [m.value for m in e], length=20),
         default=DocumentStatus.ACTIVE,
@@ -257,6 +258,7 @@ class AccessRequest(Base):
     reviewer_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     review_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
 

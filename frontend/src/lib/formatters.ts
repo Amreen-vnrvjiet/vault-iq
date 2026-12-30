@@ -64,3 +64,8 @@ export function isExpired(iso: string | null | undefined): boolean {
   const time = new Date(iso).getTime();
   return !Number.isNaN(time) && time <= Date.now();
 }
+
+export function formatRiskScore(score: number): string {
+  if (!Number.isFinite(score)) return "—";
+  return score.toFixed(3);
+}

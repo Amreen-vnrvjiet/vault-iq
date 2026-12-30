@@ -20,12 +20,17 @@ from app.core.config import get_settings
 from app.core.security import hash_password
 from app.db.base import Base
 from app.db.models import (
+    AccessRequest,
+    AccessRequestStatus,
     ActivityLog,
     AuditLog,
     Department,
+    Document,
+    DocumentOperation,
     RiskAssessment,
     Role,
     SecurityAlert,
+    SensitivityLevel,
     User,
     UserRole,
     UserSession,
@@ -735,7 +740,411 @@ def test_v2_history_and_context_mapping_rules(risk_env) -> None:
         assert ctx.attempted_action == "download"
         assert ctx.new_device is True
         assert ctx.after_hours is False
-        assert ctx.honeyfile_access is False
+        assert ctx.honeyfile_access is None
+
+
+def test_approval_expiry_scoped_recheck_and_high_risk_still_denied(risk_env) -> None:
+    client: TestClient = risk_env["client"]
+    session_factory = risk_env["session_factory"]
+    state = risk_env["state"]
+
+    ada_csrf = _login(client, "ada@vaultiq.demo", "AdaPass!123")
+    secret_a = b"ConfidentialDocumentA"
+    secret_b = b"ConfidentialDocumentB"
+
+    def _upload(title: str, data: bytes):
+        return client.post(
+            "/api/v1/documents",
+            files={"file": (f"{title}.txt", data, "text/plain")},
+            data={
+                "title": title,
+                "sensitivity": "confidential",
+                "policy": json.dumps(
+                    {
+                        "default_effect": "deny",
+                        "assignments": [
+                            {
+                                "subject_type": "group",
+                                "subject_id": "dept_eng",
+                                "effect": "allow",
+                                "operations": ["read", "download"],
+                            }
+                        ],
+                    }
+                ),
+            },
+            headers={"X-CSRF-Token": ada_csrf},
+        )
+
+    doc_a = _upload("docA", secret_a).json()["document"]["id"]
+    doc_b = _upload("docB", secret_b).json()["document"]["id"]
+
+    # Requester hits step_up hold on doc_a download.
+    liam_csrf = _login(client, "liam@vaultiq.demo", "LiamPass!123")
+    state["mode"] = "step_up"
+    first_hold = client.post(
+        f"/api/v1/documents/{doc_a}/access",
+        json={"operation": "download"},
+        headers={"X-CSRF-Token": liam_csrf},
+    )
+    assert first_hold.status_code == 202
+    assert secret_a not in first_hold.content
+
+    # Liam submits an access request for doc_a download.
+    req_res = client.post(
+        f"/api/v1/documents/{doc_a}/access-requests",
+        json={"operation": "download", "justification": "Quarterly review"},
+        headers={"X-CSRF-Token": liam_csrf},
+    )
+    assert req_res.status_code == 201
+    req_id = req_res.json()["access_request"]["id"]
+
+    # Unrelated employee cannot approve (Ada owns it, Priya is admin — test with a new user).
+    with session_factory() as db:
+        emp_role = db.scalar(select(Role).where(Role.name == UserRole.EMPLOYEE))
+        eng = db.scalar(select(Department).where(Department.id == "dept_eng"))
+        assert emp_role is not None and eng is not None
+        db.add(
+            User(
+                employee_code="emp_099",
+                name="Other User",
+                email="other@vaultiq.demo",
+                password_hash=hash_password("OtherPass!123"),
+                role_id=emp_role.id,
+                department_id=eng.id,
+                status=UserStatus.ACTIVE,
+            )
+        )
+        db.commit()
+
+    other_csrf = _login(client, "other@vaultiq.demo", "OtherPass!123")
+    forbidden_review = client.post(
+        f"/api/v1/access-requests/{req_id}/review",
+        json={"decision": "approved"},
+        headers={"X-CSRF-Token": other_csrf},
+    )
+    assert forbidden_review.status_code == 403
+
+    # Admin approves -> response includes expires_at (default 30m).
+    admin_csrf = _login(client, "priya@vaultiq.demo", "AdminPass!456")
+    approve_res = client.post(
+        f"/api/v1/access-requests/{req_id}/review",
+        json={"decision": "approved", "review_note": "Approved for 30m"},
+        headers={"X-CSRF-Token": admin_csrf},
+    )
+    assert approve_res.status_code == 200
+    assert approve_res.json()["access_request"]["expires_at"] is not None
+
+    # Before expiry, Liam retries doc_a download -> fresh risk still step_up, decrypted & audited!
+    liam_csrf = _login(client, "liam@vaultiq.demo", "LiamPass!123")
+    before_calls = len(state["captured_payloads"])
+    approved_dl = client.post(
+        f"/api/v1/documents/{doc_a}/access",
+        json={"operation": "download"},
+        headers={"X-CSRF-Token": liam_csrf},
+    )
+    assert approved_dl.status_code == 200
+    assert approved_dl.content == secret_a
+    assert approved_dl.headers.get("X-Risk-Decision") == "step_up"
+    assert approved_dl.headers.get("X-Approval-Override") == "true"
+    assert len(state["captured_payloads"]) == before_calls + 1  # Rechecked risk!
+    assert state["captured_payloads"][-1]["context"]["honeyfile_access"] is False
+
+    # Different operation (read) on doc_a is NOT covered by download approval.
+    wrong_op = client.post(
+        f"/api/v1/documents/{doc_a}/access",
+        json={"operation": "read"},
+        headers={"X-CSRF-Token": liam_csrf},
+    )
+    assert wrong_op.status_code == 202
+
+    # Different document (doc_b) is NOT covered by doc_a approval.
+    wrong_doc = client.post(
+        f"/api/v1/documents/{doc_b}/access",
+        json={"operation": "download"},
+        headers={"X-CSRF-Token": liam_csrf},
+    )
+    assert wrong_doc.status_code == 202
+
+    # Different user (other@vaultiq.demo) is NOT covered by Liam's approval.
+    other_csrf = _login(client, "other@vaultiq.demo", "OtherPass!123")
+    wrong_user = client.post(
+        f"/api/v1/documents/{doc_a}/access",
+        json={"operation": "download"},
+        headers={"X-CSRF-Token": other_csrf},
+    )
+    assert wrong_user.status_code == 202
+
+    # High-risk denial (restrict) stays enforced even with active approval!
+    liam_csrf = _login(client, "liam@vaultiq.demo", "LiamPass!123")
+    state["mode"] = "restrict"
+    high_risk = client.post(
+        f"/api/v1/documents/{doc_a}/access",
+        json={"operation": "download"},
+        headers={"X-CSRF-Token": liam_csrf},
+    )
+    assert high_risk.status_code == 403
+    assert secret_a not in high_risk.content
+
+    # Expire the approval and verify Liam is held at 202 again on step_up.
+    with session_factory() as db:
+        ar = db.scalar(select(AccessRequest))
+        assert ar is not None
+        ar.expires_at = datetime.now(timezone.utc) - timedelta(seconds=5)
+        db.commit()
+
+    state["mode"] = "step_up"
+    after_expiry = client.post(
+        f"/api/v1/documents/{doc_a}/access",
+        json={"operation": "download"},
+        headers={"X-CSRF-Token": liam_csrf},
+    )
+    assert after_expiry.status_code == 202
+    assert secret_a not in after_expiry.content
+
+
+def test_10m_counters_include_current_attempt_once(risk_env) -> None:
+    session_factory = risk_env["session_factory"]
+    now = datetime(2026, 12, 29, 5, 0, 0, tzinfo=timezone.utc)
+
+    with session_factory() as db:
+        user = db.scalar(select(User).where(User.employee_code == "emp_001"))
+        assert user is not None
+        doc = Document(
+            owner_id=user.id,
+            title="ConfDoc",
+            sensitivity=SensitivityLevel.CONFIDENTIAL,
+            original_filename="conf.txt",
+            content_type="text/plain",
+            file_size_bytes=10,
+            storage_key="dummy_conf.enc",
+            algorithm="AES-256-GCM",
+            nonce=b"0" * 12,
+            key_version="kek-test-v1",
+        )
+        db.add(doc)
+        db.flush()
+
+        # Log 3 prior confidential reads within 10m -> 4th attempt should count 4, 5th should count 5.
+        for i in range(3):
+            db.add(
+                ActivityLog(
+                    user_id=user.id,
+                    session_id="sess_counter",
+                    event_type="document_read_request",
+                    event_time=now - timedelta(minutes=i + 1),
+                    device_ref="dev_web",
+                    document_id=doc.id,
+                    operation="read",
+                    outcome="allowed",
+                    reason_code="POLICY_ALLOW",
+                )
+            )
+        db.commit()
+
+        ctx_4th = build_risk_context_v2(
+            db,
+            user_id=user.id,
+            current_session_ref="sess_counter",
+            current_device_ref="dev_web",
+            attempted_action="read",
+            event_time=now,
+            honeyfile_access=False,
+            current_document_sensitivity=SensitivityLevel.CONFIDENTIAL,
+            current_event_logged=False,
+        )
+        assert ctx_4th.sensitive_requests_10m == 4  # Below threshold (5)
+
+        # Log the 4th; now 5th attempt (unlogged) must count 5 (fires threshold 5).
+        db.add(
+            ActivityLog(
+                user_id=user.id,
+                session_id="sess_counter",
+                event_type="document_read_request",
+                event_time=now,
+                device_ref="dev_web",
+                document_id=doc.id,
+                operation="read",
+                outcome="allowed",
+                reason_code="POLICY_ALLOW",
+            )
+        )
+        db.commit()
+
+        ctx_5th_unlogged = build_risk_context_v2(
+            db,
+            user_id=user.id,
+            current_session_ref="sess_counter",
+            current_device_ref="dev_web",
+            attempted_action="read",
+            event_time=now,
+            honeyfile_access=False,
+            current_document_sensitivity=SensitivityLevel.CONFIDENTIAL,
+            current_event_logged=False,
+        )
+        assert ctx_5th_unlogged.sensitive_requests_10m == 5
+
+        # If the current event IS already logged, do not double-count.
+        ctx_already_logged = build_risk_context_v2(
+            db,
+            user_id=user.id,
+            current_session_ref="sess_counter",
+            current_device_ref="dev_web",
+            attempted_action="read",
+            event_time=now,
+            honeyfile_access=False,
+            current_document_sensitivity=SensitivityLevel.CONFIDENTIAL,
+            current_event_logged=True,
+        )
+        assert ctx_already_logged.sensitive_requests_10m == 4
+
+        # Add 8 downloads -> 9th download sends 9, 10th sends 10.
+        for i in range(8):
+            db.add(
+                ActivityLog(
+                    user_id=user.id,
+                    session_id="sess_counter",
+                    event_type="document_download_request",
+                    event_time=now - timedelta(seconds=i + 1),
+                    device_ref="dev_web",
+                    document_id=doc.id,
+                    operation="download",
+                    outcome="allowed",
+                    reason_code="POLICY_ALLOW",
+                )
+            )
+        db.commit()
+
+        ctx_9th = build_risk_context_v2(
+            db,
+            user_id=user.id,
+            current_session_ref="sess_counter",
+            current_device_ref="dev_web",
+            attempted_action="download",
+            event_time=now,
+            honeyfile_access=False,
+            current_document_sensitivity=SensitivityLevel.CONFIDENTIAL,
+            current_event_logged=False,
+        )
+        assert ctx_9th.download_requests_10m == 9  # Below threshold (10)
+
+        db.add(
+            ActivityLog(
+                user_id=user.id,
+                session_id="sess_counter",
+                event_type="document_download_request",
+                event_time=now,
+                device_ref="dev_web",
+                document_id=doc.id,
+                operation="download",
+                outcome="allowed",
+                reason_code="POLICY_ALLOW",
+            )
+        )
+        db.commit()
+
+        ctx_10th = build_risk_context_v2(
+            db,
+            user_id=user.id,
+            current_session_ref="sess_counter",
+            current_device_ref="dev_web",
+            attempted_action="download",
+            event_time=now,
+            honeyfile_access=False,
+            current_document_sensitivity=SensitivityLevel.CONFIDENTIAL,
+            current_event_logged=False,
+        )
+        assert ctx_10th.download_requests_10m == 10  # Fires threshold (10)
+
+
+def test_honeyfile_workflow_denies_even_with_approval(risk_env) -> None:
+    client: TestClient = risk_env["client"]
+    session_factory = risk_env["session_factory"]
+    state = risk_env["state"]
+
+    # Non-admin cannot mark a document as a honeyfile.
+    ada_csrf = _login(client, "ada@vaultiq.demo", "AdaPass!123")
+    emp_hf = client.post(
+        "/api/v1/documents",
+        files={"file": ("decoy.txt", b"DecoySecret", "text/plain")},
+        data={
+            "title": "Decoy",
+            "sensitivity": "restricted",
+            "is_honeyfile": "true",
+            "policy": json.dumps({"default_effect": "deny", "assignments": []}),
+        },
+        headers={"X-CSRF-Token": ada_csrf},
+    )
+    assert emp_hf.status_code == 403
+
+    # Admin uploads a honeyfile decoy accessible by policy to Dept Eng.
+    admin_csrf = _login(client, "priya@vaultiq.demo", "AdminPass!456")
+    decoy_bytes = b"DecoyBytesNeverReturned"
+    up_hf = client.post(
+        "/api/v1/documents",
+        files={"file": ("payroll_decoy.txt", decoy_bytes, "text/plain")},
+        data={
+            "title": "Executive Payroll 2026",
+            "sensitivity": "restricted",
+            "is_honeyfile": "true",
+            "policy": json.dumps(
+                {
+                    "default_effect": "deny",
+                    "assignments": [
+                        {
+                            "subject_type": "group",
+                            "subject_id": "dept_eng",
+                            "effect": "allow",
+                            "operations": ["read", "download"],
+                        }
+                    ],
+                }
+            ),
+        },
+        headers={"X-CSRF-Token": admin_csrf},
+    )
+    assert up_hf.status_code == 201
+    hf_doc_id = up_hf.json()["document"]["id"]
+
+    # Even with an active APPROVED access request, honeyfile download is HARD DENIED before decryption.
+    with session_factory() as db:
+        liam = db.scalar(select(User).where(User.employee_code == "emp_009"))
+        priya = db.scalar(select(User).where(User.employee_code == "emp_admin"))
+        assert liam is not None and priya is not None
+        db.add(
+            AccessRequest(
+                document_id=hf_doc_id if not isinstance(hf_doc_id, str) else __import__("uuid").UUID(hf_doc_id),
+                requester_id=liam.id,
+                operation=DocumentOperation.DOWNLOAD,
+                status=AccessRequestStatus.APPROVED,
+                reviewer_id=priya.id,
+                reviewed_at=datetime.now(timezone.utc),
+                expires_at=datetime.now(timezone.utc) + timedelta(minutes=30),
+            )
+        )
+        db.commit()
+
+    liam_csrf = _login(client, "liam@vaultiq.demo", "LiamPass!123")
+    state["mode"] = "allow"
+    hf_res = client.post(
+        f"/api/v1/documents/{hf_doc_id}/access",
+        json={"operation": "download"},
+        headers={"X-CSRF-Token": liam_csrf},
+    )
+    assert hf_res.status_code == 403
+    assert decoy_bytes not in hf_res.content
+    assert "honeyfile" not in hf_res.text.lower()
+    assert state["captured_payloads"][-1]["context"]["honeyfile_access"] is True
+
+    with session_factory() as db:
+        alerts = db.scalars(select(SecurityAlert)).all()
+        assert len(alerts) == 1
+        assert alerts[0].severity.value == "high"
+        audits = db.scalars(
+            select(AuditLog).where(AuditLog.reason_code == "HONEYFILE_ACCESS")
+        ).all()
+        assert len(audits) == 1
+        assert audits[0].outcome == "restricted"
 
 
 def test_websocket_alerts_requires_admin_session(risk_env) -> None:

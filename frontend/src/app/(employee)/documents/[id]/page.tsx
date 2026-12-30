@@ -29,7 +29,7 @@ import {
   Textarea,
 } from "@/components/ui/primitives";
 import { useAuth } from "@/hooks/useAuth";
-import { formatBytes, formatDate, formatDateTime } from "@/lib/formatters";
+import { formatBytes, formatDate, formatDateTime, formatRiskScore } from "@/lib/formatters";
 import { documentService, requestService } from "@/lib/services";
 import type {
   DocumentAccessOutcome,
@@ -284,7 +284,7 @@ export default function DocumentDetailPage({
                         {outcome.risk_score !== undefined && (
                           <>
                             <span>·</span>
-                            <span>risk_index: {outcome.risk_score}/100 ({outcome.risk_level})</span>
+                            <span>risk_index: {formatRiskScore(outcome.risk_score)}/100 ({outcome.risk_level})</span>
                           </>
                         )}
                         {outcome.model_version && (

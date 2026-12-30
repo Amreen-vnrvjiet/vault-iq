@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     session_cookie_name: str = "vaultiq_session"
     csrf_cookie_name: str = "vaultiq_csrf"
     session_ttl_minutes: int = 480
+    approval_grant_ttl_minutes: int = 30
     cookie_secure: bool = False
     cookie_samesite: Literal["lax", "strict"] = "lax"
 

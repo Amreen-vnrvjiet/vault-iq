@@ -21,7 +21,7 @@ import {
   Select,
   SkeletonRow,
 } from "@/components/ui/primitives";
-import { formatDateTime } from "@/lib/formatters";
+import { formatDateTime, formatRiskScore } from "@/lib/formatters";
 import { adminService } from "@/lib/services";
 import type { AlertStatus, RiskLevel, SecurityAlert } from "@/types";
 
@@ -171,7 +171,7 @@ export default function AdminAlertsPage() {
                       <RiskLevelBadge level={alert.severity} />
                     </td>
                     <td className="px-4 py-3.5 tabular-nums font-mono text-xs font-medium text-[var(--text-primary)]">
-                      {alert.risk_score}/100
+                      {formatRiskScore(alert.risk_score)}/100
                     </td>
                     <td className="px-4 py-3.5 max-w-xs">
                       <ReasonCodeList codes={alert.reason_codes} />

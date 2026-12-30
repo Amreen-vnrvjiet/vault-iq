@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -12,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.audit.service import record_audit
 from app.auth.dependencies import AuthenticatedContext, get_auth_context, require_user
+from app.core.config import get_settings
 from app.core.errors import VaultIQError, get_request_id
 from app.core.security import utc_now
 from app.db.models import (
@@ -42,6 +44,7 @@ class AccessRequestResponse(BaseModel):
     reviewer_name: str | None
     review_note: str | None
     reviewed_at: str | None
+    expires_at: str | None
     created_at: str
 
 
@@ -53,6 +56,7 @@ class CreateAccessRequestPayload(BaseModel):
 class ReviewAccessRequestPayload(BaseModel):
     decision: Literal["approved", "rejected"]
     review_note: str | None = Field(default=None, max_length=1000)
+    expires_in_minutes: int | None = Field(default=None, ge=1, le=1440)
 
 
 def _serialize_request(db: Session, req: AccessRequest) -> AccessRequestResponse:
@@ -74,6 +78,7 @@ def _serialize_request(db: Session, req: AccessRequest) -> AccessRequestResponse
         reviewer_name=reviewer.name if reviewer else None,
         review_note=req.review_note,
         reviewed_at=req.reviewed_at.isoformat() if req.reviewed_at else None,
+        expires_at=req.expires_at.isoformat() if req.expires_at else None,
         created_at=req.created_at.isoformat(),
     )
 
@@ -194,10 +199,16 @@ def review_access_request(
     if access_req.status != AccessRequestStatus.PENDING:
         raise VaultIQError(409, "CONFLICT", "This access request has already been reviewed.")
 
+    reviewed_at = utc_now()
     access_req.status = AccessRequestStatus(payload.decision)
     access_req.reviewer_id = ctx.user.id
     access_req.review_note = payload.review_note.strip() if payload.review_note else None
-    access_req.reviewed_at = utc_now()
+    access_req.reviewed_at = reviewed_at
+    if payload.decision == "approved":
+        ttl_minutes = payload.expires_in_minutes or get_settings().approval_grant_ttl_minutes
+        access_req.expires_at = reviewed_at + timedelta(minutes=ttl_minutes)
+    else:
+        access_req.expires_at = None
 
     correlation_id = get_request_id(request)
     record_audit(
