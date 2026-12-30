@@ -1,4 +1,5 @@
 from pathlib import Path
+import secrets
 import sys
 from threading import Event
 from time import monotonic, sleep
@@ -16,13 +17,14 @@ from risk_engine.history import daily_features, instant, session_vector
 
 ASSESS = "/api/v1/risk/assess"
 READY = "/api/v1/risk/readiness"
-AUTH = {"Authorization": "Bearer local-test-only"}
+TEST_TOKEN = secrets.token_urlsafe(32)
+AUTH = {"Authorization": f"Bearer {TEST_TOKEN}"}
 
 
 @pytest.fixture(scope="module")
 def client():
     with pytest.MonkeyPatch.context() as env:
-        env.setenv("VAULTIQ_RISK_SERVICE_TOKEN", "local-test-only")
+        env.setenv("VAULTIQ_RISK_SERVICE_TOKEN", TEST_TOKEN)
         env.setenv("VAULTIQ_RISK_MODEL_DIR", str(ROOT / "data/api-v1"))
         with TestClient(app) as api:
             yield api
@@ -32,11 +34,12 @@ def test_health_readiness_and_authentication(client):
     assert client.get("/health").json()["status"] == "ok"
     ready = client.get(READY).json()
     assert ready["model_ready"] and set(ready["model_versions"]) == {"daily", "session"}
-    for headers in ({}, {"Authorization": "Bearer wrong-token"}):
+    wrong_token = secrets.token_urlsafe(32)
+    for headers in ({}, {"Authorization": f"Bearer {wrong_token}"}):
         response = client.post(ASSESS, json=request_fixture("logout"), headers=headers)
         assert response.status_code == 401
         assert response.json()["error"]["code"] == "SERVICE_UNAUTHORIZED"
-        assert "wrong-token" not in response.text
+        assert wrong_token not in response.text
 
 
 @pytest.mark.parametrize("name", ["logout", "expired", "missing_history", "empty_day",
@@ -175,7 +178,7 @@ def test_unready_service_fails_closed(tmp_path, monkeypatch, missing):
     if missing == "credential":
         monkeypatch.delenv("VAULTIQ_RISK_SERVICE_TOKEN", raising=False)
     else:
-        monkeypatch.setenv("VAULTIQ_RISK_SERVICE_TOKEN", "local-test-only")
+        monkeypatch.setenv("VAULTIQ_RISK_SERVICE_TOKEN", TEST_TOKEN)
     with TestClient(app) as api:
         assert api.get("/health").status_code == 200
         assert api.get(READY).status_code == 503

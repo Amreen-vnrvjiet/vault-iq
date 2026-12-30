@@ -56,8 +56,9 @@ def ordinary_requests(client):
 def benchmark(client):
     report = {"synthetic": True, "service": client.get("/health").raise_for_status().json(),
               "readiness": client.get("/api/v1/risk/readiness").raise_for_status().json()}
+    wrong_token = secrets.token_urlsafe(32)
     assert client.post(ASSESS, json=request_fixture("logout"),
-                       headers={"Authorization": "Bearer invalid"}).status_code == 401
+                       headers={"Authorization": f"Bearer {wrong_token}"}).status_code == 401
     payload = request_fixture("logout")
     start = perf_counter()
     first = assess(client, payload)
