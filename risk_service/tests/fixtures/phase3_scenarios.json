@@ -1,0 +1,16 @@
+{
+  "description": "Synthetic Phase 3 cases. By default apply context overrides to the shared expired-session request, which has one completed daily login.",
+  "scenarios": [
+    {"name": "ordinary_read", "context": {}, "expected": "allow"},
+    {"name": "new_device", "context": {"new_device": true}, "expected": "allow"},
+    {"name": "new_device_after_hours", "context": {"new_device": true, "after_hours": true}, "expected": "allow"},
+    {"name": "repeated_denials", "context": {"denied_requests_10m": 3}, "expected": "allow"},
+    {"name": "bulk_sensitive_requests", "context": {"download_requests_10m": 12, "sensitive_requests_10m": 8}, "expected": "step_up"},
+    {"name": "multiple_signals", "context": {"denied_requests_10m": 4, "new_device": true, "after_hours": true, "failed_logins_24h": 6}, "expected": "step_up"},
+    {"name": "honeyfile", "context": {"honeyfile_access": true}, "expected": "restrict"},
+    {"name": "unknown_honeyfile_status", "context": {"honeyfile_access": null}, "expected": "step_up"},
+    {"name": "missing_history", "context": {}, "missing_history": true, "sensitivity": "confidential", "expected": "step_up"},
+    {"name": "bulk_without_history", "context": {"download_requests_10m": 15, "sensitive_requests_10m": 7, "denied_requests_10m": 5}, "missing_history": true, "expected": "restrict"},
+    {"name": "bulk_with_both_models", "base": "weekend", "context": {"download_requests_10m": 15, "sensitive_requests_10m": 7, "denied_requests_10m": 3}, "expected": "restrict"}
+  ]
+}
