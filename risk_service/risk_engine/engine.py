@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import joblib
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator, ValidationError
 import numpy as np
 from sklearn.ensemble import IsolationForest
 from sklearn.utils.validation import check_is_fitted
@@ -45,6 +45,11 @@ def load_bundle(directory, kind, manifest):
             or bundle["calibration"] != "training midrank percentile of negative score_samples"):
         raise ValueError("Invalid calibration")
     support = bundle["support"]
+    background = bundle.get("shap_background")
+    if background is not None and (not isinstance(background, np.ndarray)
+                                   or background.shape != (16, len(names))
+                                   or not np.isfinite(background).all()):
+        raise ValueError("Invalid SHAP background")
     if kind == "daily":
         pairs = {tuple(pair) for pair in support["pairs"]}
         if not pairs or any(not 0 <= outside <= total for total, outside in pairs):
@@ -79,7 +84,7 @@ class RiskEngine:
         except Exception as exc:
             raise ModelUnavailable("Both compatible models and calibration are required") from exc
 
-    def assess(self, request):
+    def assess(self, request, *, explanations=None):
         self.request_validator.validate(request)
         context = request["context"]
         document = request["document"]
@@ -103,18 +108,31 @@ class RiskEngine:
                     reasons.append("OUTSIDE_TRAINING_SUPPORT")
                 reasons.append(f"{kind.upper()}_UNSUPPORTED")
                 continue
-            value = float(score(model, frame)[0])
+            try:
+                value = float(score(model, frame)[0])
+            except (ValueError, IndexError, RuntimeError) as exc:
+                raise ModelUnavailable("Model scoring failed") from exc
             scores[kind] = value
             if value >= model["threshold"]:
                 reasons.append(f"{kind.upper()}_ANOMALY")
         risk, level, action = decide(scores, context, document["sensitivity"], reasons)
+        contributions = []
+        if explanations is not None and action != "allow" and "HONEYFILE_ACCESS" not in reasons:
+            # Explain the model that supplied A. Contextual rules retain their own reason codes.
+            available = [kind for kind, value in scores.items() if value is not None]
+            if available:
+                kind = max(available, key=scores.get)
+                contributions = explanations.lookup(kind, vectors[kind], scores[kind])
         result = {
             "contract_version": "2.0", "request_id": request["request_id"], "user_id": request["user_id"],
             "model_version": "vaultiq-iforest-v1", "feature_schema_version": "v1",
             "daily_anomaly_score": scores["daily"], "session_anomaly_score": scores["session"],
             "risk_score": risk, "risk_level": level, "recommendation": action,
-            "reason_codes": reasons, "explanation": [],
+            "reason_codes": reasons, "explanation": contributions,
             "assessed_at": datetime.now(timezone.utc).isoformat(),
         }
-        self.response_validator.validate(result)
+        try:
+            self.response_validator.validate(result)
+        except ValidationError as exc:
+            raise ModelUnavailable("Invalid risk response") from exc
         return result

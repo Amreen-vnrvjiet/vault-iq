@@ -21,6 +21,8 @@ def package(kind, prepared, baseline, output, manifest):
     sample = x[mask].sample(n=bundle["train_rows"], random_state=bundle["seed"])
     # Confirm the reconstructed sample against the saved calibration before using its bounds.
     np.testing.assert_array_equal(np.sort(-bundle["estimator"].score_samples(sample)), bundle["reference"])
+    # A small deterministic background of model inputs only, never user IDs or labels.
+    bundle["shap_background"] = sample.sample(n=16, random_state=bundle["seed"]).to_numpy(dtype=float)
     if kind == "daily":
         bundle["support"] = {"pairs": sorted(set(map(tuple, sample.to_numpy().tolist())))}
     else:

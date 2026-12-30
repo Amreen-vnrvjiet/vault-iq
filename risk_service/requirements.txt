@@ -2,12 +2,17 @@ annotated-doc==0.0.7
 annotated-types==0.9.0
 anyio==4.17.0
 attrs==25.4.0
+certifi==2026.11.20
+click==8.5.1
 cloudpickle==3.1.3
 colorama==0.4.6
 contourpy==1.3.3
 cycler==0.12.1
 fastapi==0.141.1
 fonttools==4.69.1
+h11==0.16.0
+httpcore==1.0.9
+httpx==0.28.1
 idna==3.22
 iniconfig==2.3.1
 joblib==1.5.3
@@ -41,3 +46,4 @@ tqdm==4.70.2
 typing-inspection==0.4.5
 typing_extensions==4.16.0
 tzdata==2025.3
+uvicorn==0.41.0
