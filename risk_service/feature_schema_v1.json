@@ -1,0 +1,78 @@
+{
+  "status": "proposal_for_joint_review",
+  "contract_version": "2.0",
+  "dataset": "CERT r5.2",
+  "source_revision": "3441da78ea8ff1bd13ecb27c3a8157d04d0a84fe",
+  "time_policy": {
+    "live": "Convert server UTC event instants to Asia/Kolkata on both services before assigning local days and clock times.",
+    "working_hours": "Monday through Friday, 07:30:00 through 17:30:00 inclusive. All Saturday and Sunday logins are after hours. Compare full precision.",
+    "offline_daily": "America/Halifax matches all observed local-midnight boundaries. This is a verified decoding choice, not proof of the original timezone.",
+    "offline_session": "Decode starttime and endtime without an offset to reproduce the recorded wall clocks. Use day for chronological grouping. Do not apply the daily offset to these values."
+  },
+  "missing_policy": "Null, truncated, partial, future or ambiguous history yields no vector for that model. Never impute missing events. Offline selected fields must be finite and complete.",
+  "daily": {
+    "archive": "day-r5.2.csv.gz",
+    "window": "history.daily is the previous completed IST calendar day relative to requested_at, inclusive midnight to exclusive next midnight. An empty day has no comparable CERT row. A complete active day with zero successful logins has two measured zeros.",
+    "features_in_order": [
+      {
+        "name": "login_count",
+        "source": ["n_logon"],
+        "unit": "events",
+        "dtype": "int32",
+        "aggregation": "Count LOGIN_SUCCESS events in the window. The backend maps one successful auth_login per fresh sign-in to LOGIN_SUCCESS.",
+        "check": "n_logon equals n_workhourlogon plus n_afterhourlogon across all 693649 rows. Ignore failures and token refreshes."
+      },
+      {
+        "name": "after_hours_login_count",
+        "source": ["isweekend", "n_logon", "n_afterhourlogon"],
+        "unit": "events",
+        "dtype": "int32",
+        "aggregation": "Use n_logon on weekends and n_afterhourlogon on weekdays. Live: count all weekend LOGIN_SUCCESS events and weekday successes outside the inclusive working hours.",
+        "check": "Between zero and login_count inclusive. Verify the weekend flag against the source calendar. Test both exact cutoffs, adjacent seconds and local midnight."
+      }
+    ],
+    "excluded": ["n_workhourlogon (redundant)", "isweekday and isweekend as standalone inputs (calendar context)", "logon_n-pc* (PC categories, not distinct devices)", "n_allact and time-specific activity totals (different event coverage)"]
+  },
+  "session": {
+    "archive": "session-r5.2.csv.gz",
+    "window": "history.session is the most recently completed session. Require one LOGIN_SUCCESS and one explicit LOGOUT for the same session ID. Include both boundaries. Return no vector for SESSION_EXPIRED or ambiguous endpoints. Do not substitute an older logout.",
+    "live_limit": "Fixed 480-minute lifetime with no idle timeout. Check validation results separately for durations within this limit. The offline cohort includes longer sessions.",
+    "offline_filter": "start_with = 1 and end_with = 1, exactly one logon, positive duration. Exclude sessions spanning either partition boundary or touching a skipped or repeated local hour under the proposed Halifax decoding.",
+    "features_in_order": [
+      {
+        "name": "duration_minutes",
+        "source": ["duration"],
+        "unit": "minutes",
+        "dtype": "float64",
+        "aggregation": "Elapsed UTC seconds from LOGIN_SUCCESS to LOGOUT divided by 60, without rounding.",
+        "check": "Offline duration times 60 agrees with endtime minus starttime within 0.001 seconds. Check overnight sessions. Withhold live vectors for sessions spanning an offset change or touching an ambiguous local hour because CERT uses wall-clock differences."
+      },
+      {
+        "name": "start_sin",
+        "source": ["ses_start"],
+        "unit": "dimensionless",
+        "dtype": "float64",
+        "aggregation": "sin(2*pi*m/1440), where m is the local LOGIN_SUCCESS hour times 60 plus minute. Offline m = round(ses_start * 60). Ignore seconds.",
+        "check": "Validate source clock against starttime. Together with start_cos, squared values sum to one within 1e-12."
+      },
+      {
+        "name": "start_cos",
+        "source": ["ses_start"],
+        "unit": "dimensionless",
+        "dtype": "float64",
+        "aggregation": "cos(2*pi*m/1440) for the same minute m.",
+        "check": "A login at 23:59 is one clock minute from 00:00. Test both boundaries."
+      }
+    ],
+    "excluded": ["n_logon (constant in eligible sessions)", "ses_end (largely determined by start and duration)", "n_concurrent_sessions (other sessions unavailable)", "isworkhour, isafterhour, isweekend, isweekendafterhour (fractions of all endpoint actions)", "pc and n_days (workstation category and activity-day coverage)", "start_with and end_with (eligibility only)"]
+  },
+  "excluded_both": ["user, sessionid, day, week, starttime, endtime (metadata only)", "insider (evaluation only)", "project, role, b_unit, f_unit, dept, team, ITAdmin, O, C, E, A, N", "device, USB, file, email, HTTP and content-derived aggregates", "Current request counters, sensitivity, honeyfile and device novelty stay in contextual rules."],
+  "partitions": {
+    "key": "day, with session start day checked against the source clock",
+    "train_inclusive": [5, 309],
+    "validation_inclusive": [310, 412],
+    "test_inclusive": [413, 521],
+    "fit_eligibility": "Training partition and insider = 0 only. Preserve original scenario and binary insider != 0 in separate evaluation tables.",
+    "review": "Both classes in every partition. No fitting or tuning during Phase 1."
+  }
+}
