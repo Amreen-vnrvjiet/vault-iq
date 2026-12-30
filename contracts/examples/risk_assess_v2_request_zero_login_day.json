@@ -1,0 +1,55 @@
+{
+  "contract_version": "2.0",
+  "request_id": "req_01JEXAMPLE_ZERO_LOGIN_DAY",
+  "user_id": "emp_005",
+  "session_id": "sess_emp05_cur",
+  "event_time": "2026-12-29T05:00:00Z",
+  "event_type": "document_read_request",
+  "document": {
+    "document_id": "doc_002",
+    "sensitivity": "internal",
+    "operation": "read"
+  },
+  "context": {
+    "attempted_action": "read",
+    "login_attempts_24h": 0,
+    "failed_logins_24h": 0,
+    "download_requests_10m": 0,
+    "sensitive_requests_10m": 0,
+    "denied_requests_10m": 0,
+    "new_device": false,
+    "after_hours": false,
+    "honeyfile_access": false
+  },
+  "history": {
+    "daily": {
+      "window_start": "2026-12-27T18:30:00Z",
+      "window_end": "2026-12-28T18:30:00Z",
+      "events": [
+        {
+          "event_id": "evt_zl01",
+          "event_type": "document_read_request",
+          "event_time": "2026-12-27T19:00:00Z",
+          "session_id": "sess_carryover01",
+          "device_ref": "dev_zl1",
+          "document_id": "doc_002",
+          "operation": "read",
+          "outcome": "allowed",
+          "reason_code": "POLICY_ALLOW"
+        },
+        {
+          "event_id": "evt_zl02",
+          "event_type": "SESSION_EXPIRED",
+          "event_time": "2026-12-27T21:00:00Z",
+          "session_id": "sess_carryover01",
+          "device_ref": "dev_zl1",
+          "document_id": null,
+          "operation": null,
+          "outcome": "expired",
+          "reason_code": "SESSION_MAX_TTL_EXCEEDED"
+        }
+      ]
+    },
+    "session": null
+  }
+}

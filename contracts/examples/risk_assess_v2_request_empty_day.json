@@ -1,0 +1,32 @@
+{
+  "contract_version": "2.0",
+  "request_id": "req_01JEXAMPLE_EMPTY_DAY",
+  "user_id": "emp_004",
+  "session_id": "sess_emp04_cur",
+  "event_time": "2026-12-29T05:00:00Z",
+  "event_type": "document_download_request",
+  "document": {
+    "document_id": "doc_001",
+    "sensitivity": "confidential",
+    "operation": "download"
+  },
+  "context": {
+    "attempted_action": "download",
+    "login_attempts_24h": 2,
+    "failed_logins_24h": 3,
+    "download_requests_10m": 5,
+    "sensitive_requests_10m": 3,
+    "denied_requests_10m": 2,
+    "new_device": true,
+    "after_hours": true,
+    "honeyfile_access": false
+  },
+  "history": {
+    "daily": {
+      "window_start": "2026-12-27T18:30:00Z",
+      "window_end": "2026-12-28T18:30:00Z",
+      "events": []
+    },
+    "session": null
+  }
+}

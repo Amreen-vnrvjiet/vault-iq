@@ -1,0 +1,148 @@
+{
+  "contract_version": "2.0",
+  "request_id": "req_01JEXAMPLE_WEEKDAY_CUTOFFS",
+  "user_id": "emp_002",
+  "session_id": "sess_cutoffs_cur",
+  "event_time": "2026-12-29T04:00:00Z",
+  "event_type": "document_read_request",
+  "document": {
+    "document_id": "doc_003",
+    "sensitivity": "internal",
+    "operation": "read"
+  },
+  "context": {
+    "attempted_action": "read",
+    "login_attempts_24h": 4,
+    "failed_logins_24h": 0,
+    "download_requests_10m": 0,
+    "sensitive_requests_10m": 0,
+    "denied_requests_10m": 0,
+    "new_device": false,
+    "after_hours": false,
+    "honeyfile_access": false
+  },
+  "history": {
+    "daily": {
+      "window_start": "2026-12-27T18:30:00Z",
+      "window_end": "2026-12-28T18:30:00Z",
+      "events": [
+        {
+          "event_id": "evt_c01",
+          "event_type": "LOGIN_SUCCESS",
+          "event_time": "2026-12-28T01:59:59Z",
+          "session_id": "sess_c01",
+          "device_ref": "dev_cut1",
+          "document_id": null,
+          "operation": null,
+          "outcome": "allowed",
+          "reason_code": "SESSION_ESTABLISHED"
+        },
+        {
+          "event_id": "evt_c02",
+          "event_type": "LOGOUT",
+          "event_time": "2026-12-28T02:09:59Z",
+          "session_id": "sess_c01",
+          "device_ref": "dev_cut1",
+          "document_id": null,
+          "operation": null,
+          "outcome": "allowed",
+          "reason_code": "SESSION_ENDED"
+        },
+        {
+          "event_id": "evt_c03",
+          "event_type": "LOGIN_SUCCESS",
+          "event_time": "2026-12-28T02:00:00Z",
+          "session_id": "sess_c02",
+          "device_ref": "dev_cut1",
+          "document_id": null,
+          "operation": null,
+          "outcome": "allowed",
+          "reason_code": "SESSION_ESTABLISHED"
+        },
+        {
+          "event_id": "evt_c04",
+          "event_type": "LOGOUT",
+          "event_time": "2026-12-28T03:00:00Z",
+          "session_id": "sess_c02",
+          "device_ref": "dev_cut1",
+          "document_id": null,
+          "operation": null,
+          "outcome": "allowed",
+          "reason_code": "SESSION_ENDED"
+        },
+        {
+          "event_id": "evt_c05",
+          "event_type": "LOGIN_SUCCESS",
+          "event_time": "2026-12-28T12:00:00Z",
+          "session_id": "sess_c03",
+          "device_ref": "dev_cut1",
+          "document_id": null,
+          "operation": null,
+          "outcome": "allowed",
+          "reason_code": "SESSION_ESTABLISHED"
+        },
+        {
+          "event_id": "evt_c06",
+          "event_type": "LOGOUT",
+          "event_time": "2026-12-28T12:10:00Z",
+          "session_id": "sess_c03",
+          "device_ref": "dev_cut1",
+          "document_id": null,
+          "operation": null,
+          "outcome": "allowed",
+          "reason_code": "SESSION_ENDED"
+        },
+        {
+          "event_id": "evt_c07",
+          "event_type": "LOGIN_SUCCESS",
+          "event_time": "2026-12-28T12:00:01Z",
+          "session_id": "sess_c04",
+          "device_ref": "dev_cut1",
+          "document_id": null,
+          "operation": null,
+          "outcome": "allowed",
+          "reason_code": "SESSION_ESTABLISHED"
+        },
+        {
+          "event_id": "evt_c08",
+          "event_type": "LOGOUT",
+          "event_time": "2026-12-28T12:15:00Z",
+          "session_id": "sess_c04",
+          "device_ref": "dev_cut1",
+          "document_id": null,
+          "operation": null,
+          "outcome": "allowed",
+          "reason_code": "SESSION_ENDED"
+        }
+      ]
+    },
+    "session": {
+      "window_start": "2026-12-28T12:00:01Z",
+      "window_end": "2026-12-28T12:15:00Z",
+      "events": [
+        {
+          "event_id": "evt_c07",
+          "event_type": "LOGIN_SUCCESS",
+          "event_time": "2026-12-28T12:00:01Z",
+          "session_id": "sess_c04",
+          "device_ref": "dev_cut1",
+          "document_id": null,
+          "operation": null,
+          "outcome": "allowed",
+          "reason_code": "SESSION_ESTABLISHED"
+        },
+        {
+          "event_id": "evt_c08",
+          "event_type": "LOGOUT",
+          "event_time": "2026-12-28T12:15:00Z",
+          "session_id": "sess_c04",
+          "device_ref": "dev_cut1",
+          "document_id": null,
+          "operation": null,
+          "outcome": "allowed",
+          "reason_code": "SESSION_ENDED"
+        }
+      ]
+    }
+  }
+}
