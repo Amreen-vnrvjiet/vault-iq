@@ -14,5 +14,6 @@ COPY risk_service/risk_engine/*.py risk_service/risk_engine/policy.json ./risk_e
 COPY risk_service/explainability/*.py ./explainability/
 COPY risk_service/risk_api/*.py ./risk_api/
 USER 65532:65532
+RUN python -c "from risk_api.main import app; from risk_engine.engine import validator; validator('request'); validator('response'); assert app"
 EXPOSE 8001
 CMD ["python", "-m", "uvicorn", "risk_api.main:app", "--host", "0.0.0.0", "--port", "8001", "--no-access-log"]
