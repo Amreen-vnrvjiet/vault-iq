@@ -1,0 +1,118 @@
+@import "tailwindcss";
+
+/*
+ * VaultIQ Hybrid Design Token System
+ * - Employee Workspace: clean, modern light enterprise theme ([data-theme="light"])
+ * - Administrator Console: sophisticated dark cybersecurity theme ([data-theme="dark"])
+ */
+
+:root,
+[data-theme="light"] {
+  --bg: #f5f7fb;
+  --bg-subtle: #edf1f7;
+  --surface: #ffffff;
+  --surface-elevated: #ffffff;
+  --surface-hover: #f8fafc;
+  --sidebar-bg: #ffffff;
+  --border: #dfe5ee;
+  --border-strong: #c7d0de;
+
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+
+  --accent: #1d4ed8;
+  --accent-hover: #1e40af;
+  --accent-soft: #eff6ff;
+  --accent-border: #bfdbfe;
+  --accent-text: #ffffff;
+
+  --success: #047857;
+  --success-soft: #ecfdf5;
+  --success-border: #a7f3d0;
+
+  --warning: #b45309;
+  --warning-soft: #fffbeb;
+  --warning-border: #fde68a;
+
+  --danger: #b91c1c;
+  --danger-soft: #fef2f2;
+  --danger-border: #fecaca;
+
+  --info: #0369a1;
+  --info-soft: #f0f9ff;
+  --info-border: #bae6fd;
+
+  --shadow-sm: 0 1px 2px 0 rgb(15 23 42 / 0.05);
+  --shadow-md: 0 4px 12px -2px rgb(15 23 42 / 0.08), 0 2px 4px -2px rgb(15 23 42 / 0.04);
+}
+
+[data-theme="dark"] {
+  --bg: #070b14;
+  --bg-subtle: #0a101d;
+  --surface: #0e1525;
+  --surface-elevated: #131c31;
+  --surface-hover: #17223a;
+  --sidebar-bg: #090e1a;
+  --border: #1d2940;
+  --border-strong: #2c3e5e;
+
+  --text-primary: #e7eef8;
+  --text-secondary: #9fb0c8;
+  --text-muted: #6e819f;
+
+  --accent: #38bdf8;
+  --accent-hover: #7dd3fc;
+  --accent-soft: rgb(56 189 248 / 0.12);
+  --accent-border: rgb(56 189 248 / 0.35);
+  --accent-text: #06101e;
+
+  --success: #34d399;
+  --success-soft: rgb(52 211 153 / 0.12);
+  --success-border: rgb(52 211 153 / 0.3);
+
+  --warning: #fbbf24;
+  --warning-soft: rgb(251 191 36 / 0.12);
+  --warning-border: rgb(251 191 36 / 0.32);
+
+  --danger: #fb7185;
+  --danger-soft: rgb(251 113 133 / 0.12);
+  --danger-border: rgb(251 113 133 / 0.35);
+
+  --info: #60a5fa;
+  --info-soft: rgb(96 165 250 / 0.12);
+  --info-border: rgb(96 165 250 / 0.3);
+
+  --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.4);
+  --shadow-md: 0 8px 24px -4px rgb(0 0 0 / 0.5), 0 2px 6px -2px rgb(0 0 0 / 0.35);
+}
+
+@theme inline {
+  --font-sans: "Segoe UI", "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "Cascadia Code", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+* {
+  box-sizing: border-box;
+  border-color: var(--border);
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.theme-surface {
+  background-color: var(--surface);
+  border-color: var(--border);
+  color: var(--text-primary);
+}
