@@ -137,12 +137,23 @@ def logout(
     request_id = get_request_id(request)
 
     ctx.session.revoked_at = utc_now()
+    session_ref = f"sess_{ctx.session.id.hex[:12]}"
+    record_activity(
+        db,
+        user_id=ctx.user.id,
+        session_id=session_ref,
+        event_type="auth_logout",
+        outcome="allowed",
+        reason_code="SESSION_ENDED",
+        device_ref=ctx.session.device_ref,
+        event_time=ctx.session.revoked_at,
+    )
     record_audit(
         db,
         actor_id=ctx.user.id,
         action="auth.logout",
         resource_type="session",
-        resource_id=f"sess_{ctx.session.id.hex[:12]}",
+        resource_id=session_ref,
         outcome="success",
         reason_code="SESSION_ENDED",
         correlation_id=request_id,

@@ -94,6 +94,18 @@ class RiskHealthResponse(BaseModel):
     model_version: str | None = None
 
 
+class RiskReadinessResponse(BaseModel):
+    status: str
+    service: str | None = None
+    model_ready: bool = False
+    ready: bool = False
+    contract_version: str | None = None
+    model_version: str | None = None
+    model_versions: dict[str, str] = Field(default_factory=dict)
+    policy_version: str | None = None
+    message: str | None = None
+
+
 # ---------------------------------------------------------------------------
 # Proposed Contract v2.0 schemas (pending joint review by Member 1 & Member 2)
 # ---------------------------------------------------------------------------
@@ -249,7 +261,7 @@ class RiskAssessmentRequestV2(BaseModel):
 
 
 class RiskAssessmentResponseV2(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     contract_version: Literal["2.0"]
     request_id: str = Field(min_length=1, max_length=64)

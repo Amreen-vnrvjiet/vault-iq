@@ -7,7 +7,7 @@ environment variables or an uncommitted local `.env` file.
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import field_validator
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     risk_service_url: str = "http://localhost:8001"
     risk_service_timeout_seconds: float = 3.0
     risk_service_enabled: bool = False
+    risk_service_token: str = Field(
+        default="",
+        validation_alias=AliasChoices("VAULTIQ_RISK_SERVICE_TOKEN", "RISK_SERVICE_TOKEN"),
+    )
 
     @field_validator("allowed_origins")
     @classmethod

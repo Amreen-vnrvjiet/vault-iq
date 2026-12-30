@@ -290,7 +290,7 @@ class RiskAssessment(Base):
     event_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("activity_logs.id", ondelete="SET NULL"), nullable=True)
     daily_anomaly_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     session_anomaly_score: Mapped[float | None] = mapped_column(Float, nullable=True)
-    risk_score: Mapped[int] = mapped_column(Integer, nullable=False)
+    risk_score: Mapped[float] = mapped_column(Float, nullable=False)
     risk_level: Mapped[RiskLevel] = mapped_column(
         Enum(RiskLevel, native_enum=False, values_callable=lambda e: [m.value for m in e], length=12),
         nullable=False,

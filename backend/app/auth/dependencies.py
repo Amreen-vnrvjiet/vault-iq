@@ -12,10 +12,11 @@ from fastapi import Depends, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.audit.service import record_activity
 from app.core.config import get_settings
 from app.core.errors import VaultIQError
 from app.core.security import hash_token, utc_now, verify_csrf_token
-from app.db.models import User, UserRole, UserSession, UserStatus
+from app.db.models import ActivityLog, User, UserRole, UserSession, UserStatus
 from app.db.session import get_db
 
 MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
@@ -50,6 +51,25 @@ def get_auth_context(
         raise VaultIQError(401, "AUTH_REQUIRED", "Session is invalid or has been revoked.")
 
     if _as_utc(session.expires_at) <= utc_now():
+        session_ref = f"sess_{session.id.hex[:12]}"
+        already_logged = db.scalar(
+            select(ActivityLog.id).where(
+                ActivityLog.session_id == session_ref,
+                ActivityLog.event_type == "session_expired",
+            )
+        )
+        if already_logged is None:
+            record_activity(
+                db,
+                user_id=session.user_id,
+                session_id=session_ref,
+                event_type="session_expired",
+                outcome="allowed",
+                reason_code="SESSION_EXPIRED",
+                device_ref=session.device_ref,
+                event_time=_as_utc(session.expires_at),
+            )
+            db.commit()
         raise VaultIQError(401, "AUTH_REQUIRED", "Session has expired. Please sign in again.")
 
     user = session.user

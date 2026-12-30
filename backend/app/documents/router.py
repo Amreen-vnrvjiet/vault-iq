@@ -69,8 +69,8 @@ from app.documents.schemas import (
 from app.documents.validators import validate_upload_content
 from app.permissions.engine import PolicyRuleInput, evaluate_access_policy
 from app.risk_client.client import RiskServiceClient, RiskServiceError
-from app.risk_client.features import aggregate_provisional_features
-from app.risk_client.schemas import DocumentRiskMetadata, RiskAssessmentRequest
+from app.risk_client.features import build_risk_context_v2, build_risk_history_v2
+from app.risk_client.schemas import DocumentRiskMetadata, RiskAssessmentRequestV2
 from app.ws.router import alerts_manager
 
 router = APIRouter(prefix="/api/v1/documents", tags=["documents"])
@@ -553,25 +553,66 @@ def access_document(
     # Step 5: Behavioural Risk Intelligence Service (advisory restriction ONLY; never grants access).
     risk_decision_header = "disabled-phase3"
     if settings.risk_service_enabled:
-        features = aggregate_provisional_features(
+        readiness = risk_client.check_readiness()
+        if not (readiness.ready and readiness.model_ready and readiness.contract_version == "2.0"):
+            record_activity(
+                db,
+                user_id=ctx.user.id,
+                session_id=session_ref,
+                event_type=f"document_{op_value}_request",
+                outcome="failed",
+                reason_code="RISK_SERVICE_UNAVAILABLE",
+                device_ref=device_ref,
+                document_id=doc.id,
+                operation=op_value,
+            )
+            record_audit(
+                db,
+                actor_id=ctx.user.id,
+                action=f"document.access.{op_value}",
+                resource_type="document",
+                resource_id=str(doc.id),
+                outcome="failed",
+                reason_code="RISK_SERVICE_UNAVAILABLE",
+                correlation_id=request_id,
+            )
+            db.commit()
+            raise VaultIQError(
+                503,
+                "RISK_SERVICE_UNAVAILABLE",
+                "Risk service is not ready; protected access halted safely.",
+            )
+
+        event_time = utc_now()
+        context = build_risk_context_v2(
             db,
             user_id=ctx.user.id,
-            session_ref=session_ref,
-            session_created_at=ctx.session.created_at,
+            current_session_ref=session_ref,
             current_device_ref=device_ref,
+            attempted_action=op_value,  # type: ignore[arg-type]
+            event_time=event_time,
+            honeyfile_access=False,
         )
-        risk_payload = RiskAssessmentRequest(
+        history = build_risk_history_v2(
+            db,
+            user_id=ctx.user.id,
+            current_session_ref=session_ref,
+            event_time=event_time,
+        )
+        risk_payload = RiskAssessmentRequestV2(
+            contract_version="2.0",
             request_id=request_id,
             user_id=ctx.user.employee_code,
             session_id=session_ref,
-            event_time=utc_now(),
-            event_type=f"document_{op_value}_request",
+            event_time=event_time,
+            event_type=f"document_{op_value}_request",  # type: ignore[arg-type]
             document=DocumentRiskMetadata(
                 document_id=str(doc.id),
                 sensitivity=doc.sensitivity.value,  # type: ignore[arg-type]
                 operation=op_value,  # type: ignore[arg-type]
             ),
-            features=features,
+            context=context,
+            history=history,
         )
         try:
             risk_resp = risk_client.assess(risk_payload)

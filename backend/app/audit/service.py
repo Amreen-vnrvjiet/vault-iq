@@ -7,6 +7,7 @@ document plaintext to audit_logs or activity_logs.
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
 
@@ -48,11 +49,13 @@ def record_activity(
     session_id: str | None = None,
     document_id: uuid.UUID | None = None,
     operation: str | None = None,
+    event_time: datetime | None = None,
 ) -> ActivityLog:
     event = ActivityLog(
         user_id=user_id,
         session_id=session_id,
         event_type=event_type,
+        event_time=event_time if event_time is not None else datetime.now(timezone.utc),
         device_ref=device_ref[:64],
         document_id=document_id,
         operation=operation,

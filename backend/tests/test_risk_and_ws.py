@@ -19,14 +19,32 @@ from starlette.websockets import WebSocketDisconnect
 from app.core.config import get_settings
 from app.core.security import hash_password
 from app.db.base import Base
-from app.db.models import Department, RiskAssessment, Role, SecurityAlert, User, UserRole, UserStatus
+from app.db.models import (
+    ActivityLog,
+    AuditLog,
+    Department,
+    RiskAssessment,
+    Role,
+    SecurityAlert,
+    User,
+    UserRole,
+    UserSession,
+    UserStatus,
+)
 from app.db.session import get_db
 from app.documents.router import get_risk_client
 from app.main import create_app
-from datetime import datetime, time, timezone
+from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from app.risk_client.client import RiskServiceClient
+from app.risk_client.features import (
+    build_daily_history_v2,
+    build_risk_context_v2,
+    build_session_history_v2,
+    is_after_hours_ist,
+    previous_ist_day_bounds_utc,
+)
 from app.risk_client.schemas import (
     RiskAssessmentRequest,
     RiskAssessmentRequestV2,
@@ -267,6 +285,9 @@ def test_v2_rejects_out_of_range_anomaly_scores() -> None:
         RiskAssessmentResponseV2.model_validate(neg_session)
 
 
+TEST_RISK_TOKEN = "test-risk-service-bearer-token"
+
+
 @pytest.fixture()
 def risk_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[dict, None, None]:
     kek_b64 = base64.b64encode(os.urandom(32)).decode("ascii")
@@ -274,6 +295,7 @@ def risk_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[dict,
     monkeypatch.setenv("KEK_KEY_ID", "kek-test-v1")
     monkeypatch.setenv("ENCRYPTED_STORAGE_DIR", str(tmp_path / "enc_store"))
     monkeypatch.setenv("RISK_SERVICE_ENABLED", "true")
+    monkeypatch.setenv("VAULTIQ_RISK_SERVICE_TOKEN", TEST_RISK_TOKEN)
     get_settings.cache_clear()
 
     fd, db_path = tempfile.mkstemp(suffix=".db")
@@ -321,76 +343,132 @@ def risk_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[dict,
         )
         db.commit()
 
-    state = {"captured_payloads": [], "mode": "allow"}
+    state = {"captured_payloads": [], "captured_auth": [], "mode": "allow", "ready": True}
 
     def mock_handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/health":
+            return httpx.Response(200, json={"status": "ok", "service": "vaultiq-risk-service"})
+        if request.url.path == "/api/v1/risk/readiness":
+            if not state["ready"]:
+                return httpx.Response(
+                    503,
+                    json={
+                        "status": "unavailable",
+                        "service": "vaultiq-risk-service",
+                        "model_ready": False,
+                        "ready": False,
+                        "contract_version": "2.0",
+                        "model_version": None,
+                        "model_versions": {},
+                        "policy_version": "p3-v1",
+                    },
+                )
             return httpx.Response(
                 200,
-                json={"status": "ok", "service": "vaultiq-risk-service", "model_ready": True, "model_version": "mock-v1"},
+                json={
+                    "status": "ok",
+                    "service": "vaultiq-risk-service",
+                    "model_ready": True,
+                    "ready": True,
+                    "contract_version": "2.0",
+                    "model_version": "vaultiq-iforest-v1",
+                    "model_versions": {"daily": "daily-iforest-v1", "session": "session-iforest-v1"},
+                    "policy_version": "p3-v1",
+                },
             )
+        state["captured_auth"].append(request.headers.get("Authorization"))
         body = json.loads(request.content.decode("utf-8"))
         state["captured_payloads"].append(body)
 
         mode = state["mode"]
         if mode == "timeout":
             raise httpx.ReadTimeout("simulated timeout")
+        if mode == "unauthorized":
+            return httpx.Response(
+                401,
+                json={"error": {"code": "SERVICE_UNAUTHORIZED", "message": "Service authentication required.", "request_id": body["request_id"]}},
+            )
         if mode == "not_ready":
-            return httpx.Response(503, json={"error": {"code": "MODEL_NOT_READY", "message": "loading", "request_id": body["request_id"]}})
+            return httpx.Response(
+                503,
+                json={"error": {"code": "MODEL_NOT_READY", "message": "loading", "request_id": body["request_id"]}},
+            )
         if mode == "bad_schema":
             return httpx.Response(200, json={"unexpected": "shape"})
+        if mode == "bad_correlation":
+            return httpx.Response(
+                200,
+                json={
+                    "contract_version": "2.0",
+                    "request_id": "req_mismatched_id",
+                    "user_id": body["user_id"],
+                    "model_version": "vaultiq-iforest-v1",
+                    "feature_schema_version": "v1",
+                    "daily_anomaly_score": 0.11,
+                    "session_anomaly_score": 0.15,
+                    "risk_score": 18.8,
+                    "risk_level": "low",
+                    "recommendation": "allow",
+                    "reason_codes": ["BASELINE_BEHAVIOUR"],
+                    "explanation": [],
+                    "assessed_at": "2026-12-29T10:30:01Z",
+                },
+            )
 
         if mode == "step_up":
             return httpx.Response(
                 200,
                 json={
+                    "contract_version": "2.0",
                     "request_id": body["request_id"],
                     "user_id": body["user_id"],
-                    "model_version": "vaultiq-iforest-test",
+                    "model_version": "vaultiq-iforest-v1",
                     "feature_schema_version": "v1",
                     "daily_anomaly_score": 0.25,
                     "session_anomaly_score": 0.61,
-                    "risk_score": 58,
+                    "risk_score": 58.25,
                     "risk_level": "medium",
                     "recommendation": "step_up",
                     "reason_codes": ["NEW_DEVICE_DETECTED"],
-                    "explanation": [{"feature": "new_device", "direction": "increases_anomaly", "contribution": 0.24}],
-                    "assessed_at": "2026-12-29T10:30:01+00:00",
+                    "explanation": [],
+                    "assessed_at": "2026-12-29T10:30:01Z",
                 },
             )
         if mode == "restrict":
             return httpx.Response(
                 200,
                 json={
+                    "contract_version": "2.0",
                     "request_id": body["request_id"],
                     "user_id": body["user_id"],
-                    "model_version": "vaultiq-iforest-test",
+                    "model_version": "vaultiq-iforest-v1",
                     "feature_schema_version": "v1",
                     "daily_anomaly_score": 0.44,
                     "session_anomaly_score": 0.89,
-                    "risk_score": 88,
+                    "risk_score": 88.75,
                     "risk_level": "high",
                     "recommendation": "restrict",
                     "reason_codes": ["HIGH_DOWNLOAD_ACTIVITY"],
-                    "explanation": [{"feature": "recent_download_requests", "direction": "increases_anomaly", "contribution": 0.35}],
-                    "assessed_at": "2026-12-29T10:30:01+00:00",
+                    "explanation": [{"feature": "session.duration_minutes", "direction": "increases_anomaly", "contribution": 0.35}],
+                    "assessed_at": "2026-12-29T10:30:01Z",
                 },
             )
         return httpx.Response(
             200,
             json={
+                "contract_version": "2.0",
                 "request_id": body["request_id"],
                 "user_id": body["user_id"],
-                "model_version": "vaultiq-iforest-test",
+                "model_version": "vaultiq-iforest-v1",
                 "feature_schema_version": "v1",
                 "daily_anomaly_score": 0.11,
                 "session_anomaly_score": 0.15,
-                "risk_score": 16,
+                "risk_score": 18.8,
                 "risk_level": "low",
                 "recommendation": "allow",
                 "reason_codes": ["BASELINE_BEHAVIOUR"],
                 "explanation": [],
-                "assessed_at": "2026-12-29T10:30:01+00:00",
+                "assessed_at": "2026-12-29T10:30:01Z",
             },
         )
 
@@ -406,7 +484,10 @@ def risk_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[dict,
 
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_risk_client] = lambda: RiskServiceClient(
-        base_url="http://risk.internal", timeout_seconds=1.0, transport=transport
+        base_url="http://risk.internal",
+        timeout_seconds=1.0,
+        service_token=TEST_RISK_TOKEN,
+        transport=transport,
     )
 
     # Also point ws/router session factory to our test DB for handshake verification.
@@ -466,25 +547,34 @@ def test_risk_integration_privacy_enforcement_and_fail_safe(risk_env) -> None:
     assert denied.status_code == 403
     assert len(state["captured_payloads"]) == 0  # Risk API was never called.
 
-    # 2. Low risk allow -> decrypts & enforces privacy invariant on outbound payload.
+    # 2. Low risk allow -> decrypts & enforces v2 schema, Bearer auth, and privacy invariant.
     ada_csrf = _login(client, "ada@vaultiq.demo", "AdaPass!123")
     ok = client.post(f"/api/v1/documents/{doc_id}/access", json={"operation": "read"}, headers={"X-CSRF-Token": ada_csrf})
     assert ok.status_code == 200
     assert ok.content == secret_bytes
     assert ok.headers.get("X-Risk-Decision") == "allow"
 
-    outbound = json.dumps(state["captured_payloads"][-1])
+    assert state["captured_auth"][-1] == f"Bearer {TEST_RISK_TOKEN}"
+    outbound_obj = state["captured_payloads"][-1]
+    RiskAssessmentRequestV2.model_validate(outbound_obj)
+    assert outbound_obj["contract_version"] == "2.0"
+    assert "daily" in outbound_obj["history"]
+    assert "session" in outbound_obj["history"]
+    assert "features" not in outbound_obj
+
+    outbound = json.dumps(outbound_obj)
     assert "TopSecretPlaintextNeverSentToMLService" not in outbound
     assert "ada@vaultiq.demo" not in outbound
     assert "AdaPass!123" not in outbound
     assert "kek" not in outbound.lower()
     assert "wrapped_dek" not in outbound
 
-    # 3. Medium risk step_up -> 202 JSON, NO plaintext, creates SecurityAlert.
+    # 3. Medium risk step_up -> 202 JSON with decimal risk_score, NO plaintext, creates SecurityAlert.
     state["mode"] = "step_up"
     step_up = client.post(f"/api/v1/documents/{doc_id}/access", json={"operation": "read"}, headers={"X-CSRF-Token": ada_csrf})
     assert step_up.status_code == 202
     assert step_up.json()["decision"] == "step_up"
+    assert step_up.json()["risk_score"] == 58.25
     assert secret_bytes not in step_up.content
 
     # 4. High risk restrict -> 403 POLICY_DENIED, NO plaintext, creates SecurityAlert.
@@ -494,21 +584,158 @@ def test_risk_integration_privacy_enforcement_and_fail_safe(risk_env) -> None:
     assert secret_bytes not in restricted.content
 
     with session_factory() as db:
-        assert len(db.scalars(select(RiskAssessment)).all()) == 3
-        assert len(db.scalars(select(SecurityAlert)).all()) == 2
+        assessments = db.scalars(select(RiskAssessment)).all()
+        assert len(assessments) == 3
+        scores = sorted(a.risk_score for a in assessments)
+        assert scores == [18.8, 58.25, 88.75]
+        alerts = db.scalars(select(SecurityAlert)).all()
+        assert len(alerts) == 2
 
-    # 5. Timeout / 503 / malformed schema -> fail safe 503 RISK_SERVICE_UNAVAILABLE.
-    for failure_mode in ("timeout", "not_ready", "bad_schema"):
+        audit_outcomes = [a.outcome for a in db.scalars(select(AuditLog).where(AuditLog.action == "document.access.read")).all()]
+        assert "allowed" in audit_outcomes
+        assert "step_up" in audit_outcomes
+        assert "restricted" in audit_outcomes
+
+    # 5. Readiness unavailable blocks BEFORE calling /assess or decryption.
+    state["ready"] = False
+    state["mode"] = "allow"
+    payload_count_before = len(state["captured_payloads"])
+    unready_res = client.post(f"/api/v1/documents/{doc_id}/access", json={"operation": "read"}, headers={"X-CSRF-Token": ada_csrf})
+    assert unready_res.status_code == 503
+    assert unready_res.json()["error"]["code"] == "RISK_SERVICE_UNAVAILABLE"
+    assert secret_bytes not in unready_res.content
+    assert len(state["captured_payloads"]) == payload_count_before
+    state["ready"] = True
+
+    # 6. Timeout / 401 / 503 / malformed schema / bad correlation -> fail safe 503 RISK_SERVICE_UNAVAILABLE.
+    for failure_mode in ("timeout", "unauthorized", "not_ready", "bad_schema", "bad_correlation"):
         state["mode"] = failure_mode
         fail_res = client.post(f"/api/v1/documents/{doc_id}/access", json={"operation": "read"}, headers={"X-CSRF-Token": ada_csrf})
         assert fail_res.status_code == 503
         assert fail_res.json()["error"]["code"] == "RISK_SERVICE_UNAVAILABLE"
+        assert TEST_RISK_TOKEN not in fail_res.text
+        assert secret_bytes not in fail_res.content
 
-    # 6. Admin system-health reports Risk API readiness cleanly.
+    # 7. Admin alerts preserve decimal scores & empty explanation on first response; system-health checks readiness.
     _login(client, "priya@vaultiq.demo", "AdminPass!456")
+    alerts_res = client.get("/api/v1/admin/alerts")
+    assert alerts_res.status_code == 200
+    alert_scores = sorted(item["risk_score"] for item in alerts_res.json()["items"])
+    assert alert_scores == [58.25, 88.75]
+
     health_res = client.get("/api/v1/admin/system-health")
     assert health_res.status_code == 200
+    assert health_res.json()["risk_service"]["ready"] is True
     assert health_res.json()["risk_service"]["model_ready"] is True
+    assert health_res.json()["risk_service"]["contract_version"] == "2.0"
+
+
+def test_v2_history_and_context_mapping_rules(risk_env) -> None:
+    session_factory = risk_env["session_factory"]
+    event_time = datetime(2026, 12, 29, 5, 0, 0, tzinfo=timezone.utc)  # 10:30 IST Tue
+    day_start, day_end = previous_ist_day_bounds_utc(event_time)
+    assert day_start == datetime(2026, 12, 27, 18, 30, 0, tzinfo=timezone.utc)
+    assert day_end == datetime(2026, 12, 28, 18, 30, 0, tzinfo=timezone.utc)
+
+    # IST working hours cutoffs & weekend rule
+    assert is_after_hours_ist(datetime(2026, 12, 28, 1, 59, 59, tzinfo=timezone.utc)) is True
+    assert is_after_hours_ist(datetime(2026, 12, 28, 2, 0, 0, tzinfo=timezone.utc)) is False
+    assert is_after_hours_ist(datetime(2026, 12, 28, 12, 0, 0, tzinfo=timezone.utc)) is False
+    assert is_after_hours_ist(datetime(2026, 12, 28, 12, 0, 1, tzinfo=timezone.utc)) is True
+    assert is_after_hours_ist(datetime(2026, 12, 27, 5, 0, 0, tzinfo=timezone.utc)) is True  # Sunday IST
+
+    with session_factory() as db:
+        user = db.scalar(select(User).where(User.employee_code == "emp_001"))
+        assert user is not None
+
+        # Older LOGOUT session (2026-12-28 02:00Z -> 04:00Z)
+        s_old = UserSession(
+            user_id=user.id,
+            token_hash="hash_old_001",
+            csrf_token="csrf_old",
+            device_ref="dev_laptop",
+            created_at=datetime(2026, 12, 28, 2, 0, 0, tzinfo=timezone.utc),
+            expires_at=datetime(2026, 12, 28, 10, 0, 0, tzinfo=timezone.utc),
+            revoked_at=datetime(2026, 12, 28, 4, 0, 0, tzinfo=timezone.utc),
+        )
+        # Newer EXPIRED session (2026-12-28 06:00Z -> expires 14:00Z, never logged out)
+        s_exp = UserSession(
+            user_id=user.id,
+            token_hash="hash_exp_001",
+            csrf_token="csrf_exp",
+            device_ref="dev_laptop",
+            created_at=datetime(2026, 12, 28, 6, 0, 0, tzinfo=timezone.utc),
+            expires_at=datetime(2026, 12, 28, 14, 0, 0, tzinfo=timezone.utc),
+            revoked_at=None,
+        )
+        db.add_all([s_old, s_exp])
+        db.flush()
+
+        db.add_all(
+            [
+                ActivityLog(
+                    user_id=user.id,
+                    session_id=f"sess_{s_old.id.hex[:12]}",
+                    event_type="auth_login",
+                    event_time=s_old.created_at,
+                    device_ref="dev_laptop",
+                    outcome="allowed",
+                    reason_code="SESSION_ESTABLISHED",
+                ),
+                ActivityLog(
+                    user_id=user.id,
+                    session_id=f"sess_{s_old.id.hex[:12]}",
+                    event_type="auth_logout",
+                    event_time=s_old.revoked_at,
+                    device_ref="dev_laptop",
+                    outcome="allowed",
+                    reason_code="SESSION_ENDED",
+                ),
+                ActivityLog(
+                    user_id=user.id,
+                    session_id=f"sess_{s_exp.id.hex[:12]}",
+                    event_type="auth_login",
+                    event_time=s_exp.created_at,
+                    device_ref="dev_laptop",
+                    outcome="allowed",
+                    reason_code="SESSION_ESTABLISHED",
+                ),
+            ]
+        )
+        db.commit()
+
+        daily = build_daily_history_v2(db, user_id=user.id, event_time=event_time)
+        assert daily is not None
+        daily_types = [e.event_type for e in daily.events]
+        assert "LOGIN_SUCCESS" in daily_types
+        assert "LOGOUT" in daily_types
+        assert "SESSION_EXPIRED" in daily_types
+
+        # Latest completed session MUST be the EXPIRED one, never substituted with older LOGOUT.
+        latest_sess = build_session_history_v2(
+            db,
+            user_id=user.id,
+            current_session_ref="sess_current999",
+            event_time=event_time,
+        )
+        assert latest_sess is not None
+        assert latest_sess.events[0].event_type == "LOGIN_SUCCESS"
+        assert latest_sess.events[-1].event_type == "SESSION_EXPIRED"
+        assert latest_sess.window_end == datetime(2026, 12, 28, 14, 0, 0, tzinfo=timezone.utc)
+        assert latest_sess.events[-1].session_id == f"sess_{s_exp.id.hex[:12]}"
+
+        ctx = build_risk_context_v2(
+            db,
+            user_id=user.id,
+            current_session_ref="sess_current999",
+            current_device_ref="dev_phone",
+            attempted_action="download",
+            event_time=event_time,
+        )
+        assert ctx.attempted_action == "download"
+        assert ctx.new_device is True
+        assert ctx.after_hours is False
+        assert ctx.honeyfile_access is False
 
 
 def test_websocket_alerts_requires_admin_session(risk_env) -> None:
