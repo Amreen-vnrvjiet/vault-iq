@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vaultiq.local/contracts/schemas/risk_assess_response_v2.schema.json",
+  "title": "VaultIQ Risk Assessment Response v2.0",
+  "description": "Advisory response payload returned by Risk Intelligence Service (Member 2) to Main API (Member 1). All timestamps must be UTC ISO 8601.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract_version",
+    "request_id",
+    "user_id",
+    "model_version",
+    "feature_schema_version",
+    "daily_anomaly_score",
+    "session_anomaly_score",
+    "risk_score",
+    "risk_level",
+    "recommendation",
+    "reason_codes",
+    "explanation",
+    "assessed_at"
+  ],
+  "properties": {
+    "contract_version": {
+      "const": "2.0"
+    },
+    "request_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "user_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "model_version": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "feature_schema_version": { "type": "string", "minLength": 1, "maxLength": 40 },
+    "daily_anomaly_score": {
+      "anyOf": [{ "type": "null" }, { "type": "number" }]
+    },
+    "session_anomaly_score": {
+      "anyOf": [{ "type": "null" }, { "type": "number" }]
+    },
+    "risk_score": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "risk_level": {
+      "type": "string",
+      "enum": ["low", "medium", "high"]
+    },
+    "recommendation": {
+      "type": "string",
+      "enum": ["allow", "step_up", "restrict"]
+    },
+    "reason_codes": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "explanation": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["feature", "direction", "contribution"],
+        "properties": {
+          "feature": { "type": "string", "minLength": 1 },
+          "direction": {
+            "type": "string",
+            "enum": ["increases_anomaly", "decreases_anomaly"]
+          },
+          "contribution": { "type": "number" }
+        }
+      }
+    },
+    "assessed_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?(Z|\\+00:00)$",
+      "description": "ISO 8601 timestamp in UTC (ending in Z or +00:00)."
+    }
+  }
+}

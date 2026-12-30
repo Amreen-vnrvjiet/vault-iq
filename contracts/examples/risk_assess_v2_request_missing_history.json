@@ -1,0 +1,17 @@
+{
+  "contract_version": "2.0",
+  "request_id": "req_01JEXAMPLE_NO_HISTORY",
+  "user_id": "emp_new01",
+  "session_id": "sess_first01",
+  "event_time": "2026-12-29T05:30:00Z",
+  "event_type": "document_download_request",
+  "document": {
+    "document_id": "doc_001",
+    "sensitivity": "confidential",
+    "operation": "download"
+  },
+  "history": {
+    "daily": null,
+    "session": null
+  }
+}

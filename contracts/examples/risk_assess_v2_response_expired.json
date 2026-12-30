@@ -1,0 +1,17 @@
+{
+  "contract_version": "2.0",
+  "request_id": "req_01JEXAMPLE_EXPIRED",
+  "user_id": "emp_001",
+  "model_version": "vaultiq-iforest-v1",
+  "feature_schema_version": "v1",
+  "daily_anomaly_score": 0.21,
+  "session_anomaly_score": null,
+  "risk_score": 26,
+  "risk_level": "low",
+  "recommendation": "allow",
+  "reason_codes": [
+    "DAILY_ONLY"
+  ],
+  "explanation": [],
+  "assessed_at": "2026-12-29T05:10:01Z"
+}

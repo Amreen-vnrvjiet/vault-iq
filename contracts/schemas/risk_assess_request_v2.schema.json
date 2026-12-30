@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vaultiq.local/contracts/schemas/risk_assess_request_v2.schema.json",
+  "title": "VaultIQ Risk Assessment Request v2.0",
+  "description": "Privacy-minimized request payload sent from Main API (Member 1) to Risk Intelligence Service (Member 2). All timestamps must be UTC ISO 8601; calendar days and working hours are evaluated in Asia/Kolkata (IST).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract_version",
+    "request_id",
+    "user_id",
+    "session_id",
+    "event_time",
+    "event_type",
+    "document",
+    "history"
+  ],
+  "properties": {
+    "contract_version": {
+      "const": "2.0"
+    },
+    "request_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "user_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Pseudonymous employee_code only. Never email, name, or credentials."
+    },
+    "session_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "description": "Pseudonymous active session reference."
+    },
+    "event_time": {
+      "$ref": "#/$defs/utcDateTime"
+    },
+    "event_type": {
+      "type": "string",
+      "enum": [
+        "document_read_request",
+        "document_download_request"
+      ]
+    },
+    "document": {
+      "$ref": "#/$defs/documentMetadata"
+    },
+    "history": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["daily", "session"],
+      "properties": {
+        "daily": {
+          "description": "Previous completed Asia/Kolkata (IST) calendar day using half-open [window_start, window_end) bounds (include start, exclude end). Empty events array is valid and yields daily_anomaly_score=null; activity with zero LOGIN_SUCCESS yields measured zeros for login count and after-hours login count. Send null if unavailable, incomplete, or truncated.",
+          "anyOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/historyWindow" }
+          ]
+        },
+        "session": {
+          "description": "Most recently completed session with strictly positive duration (window_end > window_start), including LOGIN_SUCCESS and terminal event (LOGOUT or SESSION_EXPIRED using original expires_at) sharing the same session_id. Do not substitute an older LOGOUT if the latest session expired. Send null if unavailable, incomplete, or truncated.",
+          "anyOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/historyWindow" }
+          ]
+        }
+      }
+    }
+  },
+  "$defs": {
+    "utcDateTime": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?(Z|\\+00:00)$",
+      "description": "ISO 8601 timestamp in UTC (ending in Z or +00:00)."
+    },
+    "documentMetadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["document_id", "sensitivity", "operation"],
+      "properties": {
+        "document_id": { "type": "string", "minLength": 1 },
+        "sensitivity": {
+          "type": "string",
+          "enum": ["public", "internal", "confidential", "restricted"]
+        },
+        "operation": {
+          "type": "string",
+          "enum": ["read", "download"]
+        }
+      }
+    },
+    "historyEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event_id",
+        "event_type",
+        "event_time",
+        "session_id",
+        "device_ref",
+        "document_id",
+        "operation",
+        "outcome",
+        "reason_code"
+      ],
+      "properties": {
+        "event_id": { "type": "string", "minLength": 1 },
+        "event_type": {
+          "type": "string",
+          "enum": [
+            "LOGIN_SUCCESS",
+            "LOGOUT",
+            "SESSION_EXPIRED",
+            "document_read_request",
+            "document_download_request"
+          ]
+        },
+        "event_time": { "$ref": "#/$defs/utcDateTime" },
+        "session_id": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "device_ref": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "document_id": {
+          "anyOf": [{ "type": "null" }, { "type": "string", "minLength": 1 }]
+        },
+        "operation": {
+          "anyOf": [
+            { "type": "null" },
+            { "type": "string", "enum": ["read", "download"] }
+          ]
+        },
+        "outcome": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "reason_code": { "type": "string", "minLength": 1, "maxLength": 80 }
+      }
+    },
+    "historyWindow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["window_start", "window_end", "events"],
+      "properties": {
+        "window_start": { "$ref": "#/$defs/utcDateTime" },
+        "window_end": { "$ref": "#/$defs/utcDateTime" },
+        "events": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/historyEvent" }
+        }
+      }
+    }
+  }
+}
