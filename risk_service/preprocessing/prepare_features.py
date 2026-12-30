@@ -47,8 +47,10 @@ def session_features(duration, start_minute):
     return {"duration_minutes": duration, "start_sin": np.sin(angle), "start_cos": np.cos(angle)}
 
 
-def read_columns(path, model):
-    columns = SOURCE[model]
+def read_columns(path, model, *, include_user=False):
+    columns = SOURCE[model].copy()
+    if include_user and "user" not in columns:
+        columns.append("user")
     floating = {"duration", "ses_start", "ses_end", "starttime", "endtime"}
     types = {c: "float64" if c in floating else "int32" for c in columns}
     chunks = pd.read_csv(path, usecols=columns, dtype=types, chunksize=10000)
@@ -59,14 +61,14 @@ def read_columns(path, model):
     return data
 
 
-def daily(data):
+def daily(data, last_day=521):
     require(not data.duplicated(["user", "day"]).any(), "Repeated user-day requires review")
     require((data.n_logon == data.n_workhourlogon + data.n_afterhourlogon).all(),
             "Logon counts disagree")
     require((data[["n_logon", "n_workhourlogon", "n_afterhourlogon"]] >= 0).all().all(),
             "Negative counts")
     windows = data[["day", "starttime", "endtime"]].drop_duplicates().sort_values("day")
-    require(windows.day.tolist() == list(range(5, 522)), "Unexpected daily windows")
+    require(windows.day.tolist() == list(range(5, last_day + 1)), "Unexpected daily windows")
     for name, delta in [("starttime", 0), ("endtime", 1)]:
         local = pd.to_datetime(windows[name], unit="s", utc=True).dt.tz_convert("America/Halifax")
         expected = EPOCH + pd.to_timedelta(windows.day + delta, unit="D")

@@ -64,7 +64,7 @@ def score(bundle, frame):
     if list(frame) != bundle["features"] or not np.isfinite(frame.to_numpy()).all():
         raise ValueError("Invalid scoring inputs")
     if "login_count" in frame:
-        counts = frame.to_numpy()
+        counts = frame[["login_count", "after_hours_login_count"]].to_numpy()
         if (counts < 0).any() or (counts != np.floor(counts)).any() or (counts[:, 1] > counts[:, 0]).any():
             raise ValueError("Invalid daily login counts")
     if "duration_minutes" in frame and (frame.duration_minutes <= 0).any():
