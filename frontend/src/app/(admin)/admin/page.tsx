@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { DonutChart } from "@/components/charts/DonutChart";
 import {
   ArrowRight,
   Inbox,
@@ -90,7 +91,7 @@ export default function AdminDashboardPage() {
   ).length;
 
   return (
-    <div className="space-y-6">
+    <div className="admin-dashboard space-y-6">
       <PageHeader
         eyebrow="Security Operations"
         title="VaultIQ Command Center"
@@ -118,7 +119,7 @@ export default function AdminDashboardPage() {
         </div>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="dashboard-kpis grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
           label="Open Alerts"
           value={loading ? "—" : openAlerts}
@@ -149,8 +150,8 @@ export default function AdminDashboardPage() {
         />
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-12">
-        <Card className="lg:col-span-8">
+      <div className="dashboard-panels grid gap-6 lg:grid-cols-12">
+        <Card className="dashboard-panel lg:col-span-8">
           <CardHeader
             title="Recent Security Alerts"
             description="Advisory anomaly alerts generated from privacy-minimized behavioural features."
@@ -211,7 +212,7 @@ export default function AdminDashboardPage() {
           </div>
         </Card>
 
-        <Card className="lg:col-span-4">
+        <Card className="dashboard-panel lg:col-span-4">
           <CardHeader
             title="Service Health"
             description="Main API orchestrates Risk API checks server-side."
@@ -230,6 +231,21 @@ export default function AdminDashboardPage() {
                   status={health.risk_service.status}
                   detail={health.risk_service.model_version}
                 />
+                <DonutChart
+                  variant="neon"
+                  title="Service Status Breakdown"
+                  description="Number of services by reported status in this snapshot."
+                  data={([
+                    { status: "ok", label: "Healthy", color: "#22C55E" },
+                    { status: "degraded", label: "Degraded", color: "#F59E0B" },
+                    { status: "unavailable", label: "Unavailable", color: "#EF4444" },
+                  ] as const).map(({ status, label, color }) => ({
+                    label,
+                    color,
+                    value: [health.main_api, health.database, health.risk_service]
+                      .filter((service) => service.status === status).length,
+                  }))}
+                />
                 {health.simulated && (
                   <p className="pt-1 text-[11px] text-[var(--warning)]">
                     Simulated health snapshot — live Risk API is not connected in mock mode.
@@ -247,7 +263,7 @@ export default function AdminDashboardPage() {
         </Card>
       </div>
 
-      <Card>
+      <Card className="dashboard-panel">
         <CardHeader
           title="Recent Audit Trail"
           description="Append-oriented event log linked by correlation ID."
