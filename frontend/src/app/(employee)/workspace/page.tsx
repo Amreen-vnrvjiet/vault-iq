@@ -29,41 +29,54 @@ import { formatDate, formatLabel, formatRelativeTime } from "@/lib/formatters";
 import { authService, documentService, requestService } from "@/lib/services";
 import type { AccessRequest, ActivityEvent, DocumentSummary } from "@/types";
 
-export default function WorkspacePage() {
-  const { user } = useAuth();
-  const [docs, setDocs] = useState<DocumentSummary[]>([]);
-  const [requests, setRequests] = useState<AccessRequest[]>([]);
-  const [activity, setActivity] = useState<ActivityEvent[]>([]);
+const loadDocuments = () => documentService.listDocuments({ page: 1, page_size: 50 });
+const loadRequests = () => requestService.listRequests({ page: 1, page_size: 20 });
+const loadActivity = () => authService.getMyActivity({ page: 1, page_size: 5 });
+
+function useWorkspaceItems<T>(load: () => Promise<{ items: T[] }>) {
+  const [items, setItems] = useState<T[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let active = true;
-    async function load() {
+    async function fetchItems() {
       setLoading(true);
       setError(null);
       try {
-        const [docRes, reqRes, actRes] = await Promise.all([
-          documentService.listDocuments({ page: 1, page_size: 50 }),
-          requestService.listRequests({ page: 1, page_size: 20 }),
-          authService.getMyActivity({ page: 1, page_size: 5 }),
-        ]);
-        if (!active) return;
-        setDocs(docRes.items);
-        setRequests(reqRes.items);
-        setActivity(actRes.items);
+        const result = await load();
+        if (active) setItems(result.items);
       } catch (err) {
-        if (!active) return;
-        setError(err instanceof Error ? err.message : "Failed to load workspace.");
+        if (active) setError(err instanceof Error ? err.message : "Unable to load this section.");
       } finally {
         if (active) setLoading(false);
       }
     }
-    void load();
+    void fetchItems();
     return () => {
       active = false;
     };
-  }, []);
+  }, [load, attempt]);
+  return { items, loading, error, retry: () => setAttempt((value) => value + 1) };
+}
+
+function SectionError({ label, error, retry }: { label: string; error: string; retry: () => void }) {
+  return (
+    <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--danger-border)] bg-[var(--danger-soft)] px-4 py-3 text-sm text-[var(--danger)]">
+      <span>Could not load {label}. {error}</span>
+      <Button size="sm" variant="secondary" onClick={retry}>Retry</Button>
+    </div>
+  );
+}
+
+export default function WorkspacePage() {
+  const { user } = useAuth();
+  const documents = useWorkspaceItems<DocumentSummary>(loadDocuments);
+  const requestsSection = useWorkspaceItems<AccessRequest>(loadRequests);
+  const activitySection = useWorkspaceItems<ActivityEvent>(loadActivity);
+  const docs = documents.items;
+  const requests = requestsSection.items;
+  const activity = activitySection.items;
 
   const ownedCount = docs.filter((d) => user && d.owner_id === user.id).length;
   const permittedCount = docs.filter((d) => d.permitted_operations.length > 0).length;
@@ -89,42 +102,40 @@ export default function WorkspacePage() {
         }
       />
 
-      {error && (
-        <div className="rounded-xl border border-[var(--danger-border)] bg-[var(--danger-soft)] px-4 py-3 text-sm text-[var(--danger)]">
-          {error}
-        </div>
-      )}
-
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
           label="Permitted Documents"
-          value={loading ? "—" : permittedCount}
+          value={documents.loading || documents.error ? "—" : permittedCount}
           hint="UI hint; backend re-checks on access"
           icon={<ShieldCheck className="h-4.5 w-4.5" />}
           tone="accent"
         />
         <StatCard
           label="Documents I Own"
-          value={loading ? "—" : ownedCount}
+          value={documents.loading || documents.error ? "—" : ownedCount}
           hint="Eligible for policy management"
           icon={<FolderLock className="h-4.5 w-4.5" />}
           tone="info"
         />
         <StatCard
           label="Pending Requests"
-          value={loading ? "—" : pendingCount}
+          value={requestsSection.loading || requestsSection.error ? "—" : pendingCount}
           hint="Submitted & incoming reviews"
           icon={<Inbox className="h-4.5 w-4.5" />}
           tone="warning"
         />
         <StatCard
           label="Recent Events"
-          value={loading ? "—" : activity.length}
+          value={activitySection.loading || activitySection.error ? "—" : activity.length}
           hint="Privacy-minimized activity"
           icon={<Activity className="h-4.5 w-4.5" />}
           tone="neutral"
         />
       </div>
+
+      {requestsSection.error && (
+        <SectionError label="access requests" error={requestsSection.error} retry={requestsSection.retry} />
+      )}
 
       <div className="grid gap-6 lg:grid-cols-12">
         <Card className="lg:col-span-7">
@@ -140,7 +151,11 @@ export default function WorkspacePage() {
               </Link>
             }
           />
-          {!loading && docs.length === 0 ? (
+          {documents.error ? (
+            <div className="p-4"><SectionError label="documents" error={documents.error} retry={documents.retry} /></div>
+          ) : documents.loading ? (
+            <p role="status" className="px-5 py-8 text-center text-xs text-[var(--text-muted)]">Loading documents…</p>
+          ) : docs.length === 0 ? (
             <EmptyState
               icon={<FileText className="h-5 w-5" />}
               title="No documents yet"
@@ -209,7 +224,13 @@ export default function WorkspacePage() {
             }
           />
           <div className="divide-y divide-[var(--border)]">
-            {activity.map((event) => (
+            {activitySection.error && (
+              <div className="p-4"><SectionError label="recent activity" error={activitySection.error} retry={activitySection.retry} /></div>
+            )}
+            {activitySection.loading && (
+              <p role="status" className="px-5 py-8 text-center text-xs text-[var(--text-muted)]">Loading activity…</p>
+            )}
+            {!activitySection.loading && !activitySection.error && activity.map((event) => (
               <div key={event.id} className="flex items-start justify-between gap-3 px-5 py-3.5">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -228,7 +249,7 @@ export default function WorkspacePage() {
                 <OutcomeBadge outcome={event.outcome} />
               </div>
             ))}
-            {!loading && activity.length === 0 && (
+            {!activitySection.loading && !activitySection.error && activity.length === 0 && (
               <p className="px-5 py-8 text-center text-xs text-[var(--text-muted)]">
                 No recent activity recorded.
               </p>
