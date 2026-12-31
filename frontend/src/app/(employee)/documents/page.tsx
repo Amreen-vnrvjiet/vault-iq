@@ -34,6 +34,7 @@ export default function DocumentsListPage() {
   const [ownership, setOwnership] = useState<"all" | "owned" | "shared">("all");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -61,7 +62,7 @@ export default function DocumentsListPage() {
     return () => {
       active = false;
     };
-  }, [search, sensitivity, ownership]);
+  }, [search, sensitivity, ownership, reload]);
 
   return (
     <div className="space-y-6">
@@ -120,8 +121,11 @@ export default function DocumentsListPage() {
         </div>
 
         {error && (
-          <div className="m-4 rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] px-4 py-3 text-xs text-[var(--danger)]">
-            {error}
+          <div role="alert" className="m-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] px-4 py-3 text-xs text-[var(--danger)]">
+            <span>{error}</span>
+            <Button size="sm" variant="secondary" onClick={() => setReload((value) => value + 1)}>
+              Retry
+            </Button>
           </div>
         )}
 
@@ -144,7 +148,7 @@ export default function DocumentsListPage() {
                   <SkeletonRow cols={6} />
                   <SkeletonRow cols={6} />
                 </>
-              ) : docs.length === 0 ? (
+              ) : error ? null : docs.length === 0 ? (
                 <tr>
                   <td colSpan={6}>
                     <EmptyState

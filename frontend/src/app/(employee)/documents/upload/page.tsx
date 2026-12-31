@@ -74,6 +74,7 @@ export default function UploadDocumentPage() {
     setError(null);
     const validationError = validateUploadFile(candidate);
     if (validationError) {
+      setFile(null);
       setError(validationError);
       return;
     }
@@ -82,6 +83,16 @@ export default function UploadDocumentPage() {
       const base = candidate.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ");
       setTitle(base);
     }
+  }
+
+  function resetForm() {
+    setFile(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    setTitle("");
+    setDescription("");
+    setSensitivity("confidential");
+    setPolicy({ approval_required: false, expires_at: "", assignments: [] });
+    setError(null);
   }
 
   function handleDrop(event: DragEvent<HTMLDivElement>) {
@@ -131,6 +142,8 @@ export default function UploadDocumentPage() {
         },
       });
       setSuccessId(res.document.id);
+      resetForm();
+      router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Upload failed. Please try again.");
     } finally {
@@ -158,6 +171,9 @@ export default function UploadDocumentPage() {
           </Link>
           <Button variant="secondary" onClick={() => router.push("/documents")}>
             Back to Library
+          </Button>
+          <Button variant="secondary" onClick={() => setSuccessId(null)}>
+            Upload Another
           </Button>
         </div>
       </Card>
@@ -213,7 +229,12 @@ export default function UploadDocumentPage() {
                 type="file"
                 className="hidden"
                 accept={ALLOWED_UPLOAD_EXTENSIONS.join(",")}
-                onChange={(e) => pickFile(e.target.files?.[0] ?? null)}
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => {
+                  const candidate = e.target.files?.[0] ?? null;
+                  if (candidate) pickFile(candidate);
+                  e.target.value = "";
+                }}
               />
               {file ? (
                 <div className="flex items-center gap-3">
@@ -230,6 +251,7 @@ export default function UploadDocumentPage() {
                     onClick={(e) => {
                       e.stopPropagation();
                       setFile(null);
+                      setError(null);
                     }}
                     className="rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--surface)] hover:text-[var(--danger)]"
                   >
