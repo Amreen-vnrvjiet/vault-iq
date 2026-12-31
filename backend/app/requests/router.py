@@ -17,6 +17,7 @@ from app.core.config import get_settings
 from app.core.errors import VaultIQError, get_request_id
 from app.core.security import utc_now
 from app.db.models import (
+    AccessPolicy,
     AccessRequest,
     AccessRequestStatus,
     Document,
@@ -25,6 +26,7 @@ from app.db.models import (
     UserRole,
 )
 from app.db.session import get_db
+from app.permissions.visibility import can_view_document
 
 router = APIRouter(prefix="/api/v1", tags=["access-requests"])
 
@@ -59,15 +61,29 @@ class ReviewAccessRequestPayload(BaseModel):
     expires_in_minutes: int | None = Field(default=None, ge=1, le=1440)
 
 
-def _serialize_request(db: Session, req: AccessRequest) -> AccessRequestResponse:
+def _serialize_request(
+    db: Session,
+    req: AccessRequest,
+    *,
+    viewer: User | None = None,
+) -> AccessRequestResponse:
     doc = db.get(Document, req.document_id)
     requester = db.get(User, req.requester_id)
     reviewer = db.get(User, req.reviewer_id) if req.reviewer_id else None
+    policy = (
+        db.scalar(select(AccessPolicy).where(AccessPolicy.document_id == doc.id))
+        if doc is not None
+        else None
+    )
+    can_see_title = (
+        doc is not None
+        and (viewer is None or can_view_document(db, viewer, doc, policy))
+    )
     return AccessRequestResponse(
         id=str(req.id),
         document_id=str(req.document_id),
-        document_title=doc.title if doc else str(req.document_id),
-        document_sensitivity=doc.sensitivity.value if doc else "internal",
+        document_title=doc.title if (doc is not None and can_see_title) else "Restricted Document",
+        document_sensitivity=doc.sensitivity.value if (doc is not None and can_see_title) else "restricted",
         requester_id=str(req.requester_id),
         requester_name=requester.name if requester else "Unknown",
         requester_department=requester.department.name if requester else "Unknown",
@@ -122,7 +138,7 @@ def list_access_requests(
         .limit(page_size)
     ).all()
     return {
-        "items": [_serialize_request(db, r) for r in rows],
+        "items": [_serialize_request(db, r, viewer=current_user) for r in rows],
         "total": total,
         "page": page,
         "page_size": page_size,
@@ -144,6 +160,9 @@ def create_access_request(
 
     doc = db.get(Document, doc_uuid)
     if doc is None:
+        raise VaultIQError(404, "RESOURCE_NOT_FOUND", "Document not found.")
+    policy = db.scalar(select(AccessPolicy).where(AccessPolicy.document_id == doc.id))
+    if not can_view_document(db, ctx.user, doc, policy):
         raise VaultIQError(404, "RESOURCE_NOT_FOUND", "Document not found.")
 
     req = AccessRequest(
@@ -168,7 +187,7 @@ def create_access_request(
     )
     db.commit()
     db.refresh(req)
-    return {"access_request": _serialize_request(db, req)}
+    return {"access_request": _serialize_request(db, req, viewer=ctx.user)}
 
 
 @router.post("/access-requests/{request_id}/review")
@@ -224,6 +243,6 @@ def review_access_request(
     db.commit()
     db.refresh(access_req)
     return {
-        "access_request": _serialize_request(db, access_req),
+        "access_request": _serialize_request(db, access_req, viewer=ctx.user),
         "request_id": correlation_id,
     }

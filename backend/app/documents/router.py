@@ -68,6 +68,7 @@ from app.documents.schemas import (
 )
 from app.documents.validators import validate_upload_content
 from app.permissions.engine import PolicyRuleInput, evaluate_access_policy
+from app.permissions.visibility import can_view_document
 from app.risk_client.client import RiskServiceClient, RiskServiceError
 from app.risk_client.features import build_risk_context_v2, build_risk_history_v2
 from app.risk_client.schemas import DocumentRiskMetadata, RiskAssessmentRequestV2
@@ -253,13 +254,10 @@ def list_documents(
             func.lower(Document.title).like(like) | func.lower(Document.original_filename).like(like)
         )
 
-    total = db.scalar(select(func.count()).select_from(Document).where(*filters)) or 0
     docs = db.scalars(
         select(Document)
         .where(*filters)
         .order_by(Document.updated_at.desc())
-        .offset((page - 1) * page_size)
-        .limit(page_size)
     ).all()
 
     doc_ids = [d.id for d in docs]
@@ -268,10 +266,18 @@ def list_documents(
         for pol in db.scalars(select(AccessPolicy).where(AccessPolicy.document_id.in_(doc_ids))):
             policy_map[pol.document_id] = pol
 
-    items = [
-        _to_document_summary(db, current_user, d, policy_map[d.id])
+    visible_docs = [
+        (d, policy_map[d.id])
         for d in docs
-        if d.id in policy_map
+        if d.id in policy_map and can_view_document(db, current_user, d, policy_map[d.id])
+    ]
+    total = len(visible_docs)
+    start = (page - 1) * page_size
+    page_docs = visible_docs[start : start + page_size]
+
+    items = [
+        _to_document_summary(db, current_user, d, pol)
+        for d, pol in page_docs
     ]
     return DocumentListEnvelope(items=items, total=total, page=page, page_size=page_size)
 
@@ -432,6 +438,8 @@ def get_document(
     db: Session = Depends(get_db),
 ) -> DocumentEnvelope:
     doc, policy = _get_doc_and_policy(db, _parse_uuid(document_id))
+    if not can_view_document(db, current_user, doc, policy):
+        raise VaultIQError(404, "RESOURCE_NOT_FOUND", "Document not found.")
     return DocumentEnvelope(document=_to_document_summary(db, current_user, doc, policy))
 
 

@@ -1147,6 +1147,152 @@ def test_honeyfile_workflow_denies_even_with_approval(risk_env) -> None:
         assert audits[0].outcome == "restricted"
 
 
+def test_document_visibility_across_roles_and_endpoints(risk_env) -> None:
+    client: TestClient = risk_env["client"]
+    session_factory = risk_env["session_factory"]
+
+    with session_factory() as db:
+        emp_role = db.scalar(select(Role).where(Role.name == UserRole.EMPLOYEE))
+        assert emp_role is not None
+        fin = Department(id="dept_fin", name="Finance")
+        db.add(fin)
+        db.flush()
+        db.add_all(
+            [
+                User(
+                    employee_code="emp_denied",
+                    name="Denied User",
+                    email="denied@vaultiq.demo",
+                    password_hash=hash_password("DeniedPass!123"),
+                    role_id=emp_role.id,
+                    department_id="dept_eng",
+                    status=UserStatus.ACTIVE,
+                ),
+                User(
+                    employee_code="emp_fin",
+                    name="Unrelated User",
+                    email="fin@vaultiq.demo",
+                    password_hash=hash_password("FinPass!123"),
+                    role_id=emp_role.id,
+                    department_id="dept_fin",
+                    status=UserStatus.ACTIVE,
+                ),
+            ]
+        )
+        db.commit()
+
+    # Owner uploads two documents:
+    # 1. doc_eng: allowed for dept_eng, explicitly denied for emp_denied.
+    # 2. doc_approval: approval_required=True, allowed for dept_eng (so allowed users can see & request approval).
+    ada_csrf = _login(client, "ada@vaultiq.demo", "AdaPass!123")
+    doc_eng_id = client.post(
+        "/api/v1/documents",
+        files={"file": ("eng_plan.txt", b"EngPlanBytes", "text/plain")},
+        data={
+            "title": "Secret Engineering Roadmap",
+            "sensitivity": "confidential",
+            "policy": json.dumps(
+                {
+                    "default_effect": "deny",
+                    "assignments": [
+                        {"subject_type": "group", "subject_id": "dept_eng", "effect": "allow", "operations": ["read", "download"]},
+                        {"subject_type": "user", "subject_id": "emp_denied", "effect": "deny", "operations": ["read", "download"]},
+                    ],
+                }
+            ),
+        },
+        headers={"X-CSRF-Token": ada_csrf},
+    ).json()["document"]["id"]
+
+    doc_approval_id = client.post(
+        "/api/v1/documents",
+        files={"file": ("board.txt", b"BoardBytes", "text/plain")},
+        data={
+            "title": "Board Approval Memo",
+            "sensitivity": "restricted",
+            "policy": json.dumps(
+                {
+                    "default_effect": "deny",
+                    "approval_required": True,
+                    "assignments": [
+                        {"subject_type": "group", "subject_id": "dept_eng", "effect": "allow", "operations": ["read"]},
+                    ],
+                }
+            ),
+        },
+        headers={"X-CSRF-Token": ada_csrf},
+    ).json()["document"]["id"]
+
+    # Owner sees both documents.
+    owner_list = client.get("/api/v1/documents").json()
+    assert owner_list["total"] == 2
+    assert client.get(f"/api/v1/documents/{doc_eng_id}").status_code == 200
+
+    # Admin sees both documents.
+    _login(client, "priya@vaultiq.demo", "AdminPass!456")
+    admin_list = client.get("/api/v1/documents").json()
+    assert admin_list["total"] == 2
+    assert client.get(f"/api/v1/documents/{doc_eng_id}").status_code == 200
+
+    # Allowed employee (Liam, dept_eng) sees both (including approval_required doc) and can request approval.
+    liam_csrf = _login(client, "liam@vaultiq.demo", "LiamPass!123")
+    liam_list = client.get("/api/v1/documents").json()
+    assert liam_list["total"] == 2
+    assert client.get(f"/api/v1/documents/{doc_eng_id}").status_code == 200
+    assert client.get(f"/api/v1/documents/{doc_approval_id}").status_code == 200
+    req_ok = client.post(
+        f"/api/v1/documents/{doc_approval_id}/access-requests",
+        json={"operation": "read", "justification": "Need board memo"},
+        headers={"X-CSRF-Token": liam_csrf},
+    )
+    assert req_ok.status_code == 201
+    assert req_ok.json()["access_request"]["document_title"] == "Board Approval Memo"
+
+    # Explicitly denied user (emp_denied) only sees doc_approval (where they are not denied), NOT doc_eng.
+    denied_csrf = _login(client, "denied@vaultiq.demo", "DeniedPass!123")
+    denied_list = client.get("/api/v1/documents").json()
+    assert denied_list["total"] == 1
+    assert [d["id"] for d in denied_list["items"]] == [doc_approval_id]
+    assert client.get("/api/v1/documents?search=Roadmap").json()["total"] == 0
+    assert client.get(f"/api/v1/documents/{doc_eng_id}").status_code == 404
+    assert client.post(
+        f"/api/v1/documents/{doc_eng_id}/access-requests",
+        json={"operation": "read"},
+        headers={"X-CSRF-Token": denied_csrf},
+    ).status_code == 404
+    # Trigger denied access log and confirm title is NOT leaked in /users/me/activity.
+    assert client.post(
+        f"/api/v1/documents/{doc_eng_id}/access",
+        json={"operation": "read"},
+        headers={"X-CSRF-Token": denied_csrf},
+    ).status_code == 403
+    denied_act = client.get("/api/v1/users/me/activity").json()["items"]
+    assert "Secret Engineering Roadmap" not in json.dumps(denied_act)
+    assert all(item["document_id"] != doc_eng_id for item in denied_act)
+
+    # Unrelated employee (dept_fin) sees ZERO documents, gets 404 on metadata & access-request, no activity leak.
+    fin_csrf = _login(client, "fin@vaultiq.demo", "FinPass!123")
+    fin_list = client.get("/api/v1/documents").json()
+    assert fin_list["total"] == 0
+    assert fin_list["items"] == []
+    assert client.get("/api/v1/documents?search=Secret").json()["total"] == 0
+    assert client.get(f"/api/v1/documents/{doc_eng_id}").status_code == 404
+    assert client.get(f"/api/v1/documents/{doc_approval_id}").status_code == 404
+    assert client.post(
+        f"/api/v1/documents/{doc_eng_id}/access-requests",
+        json={"operation": "read"},
+        headers={"X-CSRF-Token": fin_csrf},
+    ).status_code == 404
+    assert client.post(
+        f"/api/v1/documents/{doc_eng_id}/access",
+        json={"operation": "read"},
+        headers={"X-CSRF-Token": fin_csrf},
+    ).status_code == 403
+    fin_act = client.get("/api/v1/users/me/activity").json()["items"]
+    assert "Secret Engineering Roadmap" not in json.dumps(fin_act)
+    assert all(item["document_id"] != doc_eng_id for item in fin_act)
+
+
 def test_websocket_alerts_requires_admin_session(risk_env) -> None:
     client: TestClient = risk_env["client"]
 
