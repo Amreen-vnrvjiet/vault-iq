@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { FileKey2, Search, Settings2 } from "lucide-react";
 import {
   EncryptionMetaChip,
@@ -155,11 +154,12 @@ export default function AdminDocumentsPage() {
                       {formatDate(doc.policy_summary.expires_at)}
                     </td>
                     <td className="px-5 py-3.5 text-right">
-                      <Link href={`/documents/${doc.id}/policy`}>
-                        <Button size="sm" variant="secondary">
-                          <Settings2 className="h-3.5 w-3.5" /> Inspect Policy
-                        </Button>
-                      </Link>
+                      <Button size="sm" variant="secondary" disabled>
+                        <Settings2 className="h-3.5 w-3.5" /> Inspect Policy
+                      </Button>
+                      <p className="mt-1 text-xs text-[var(--text-muted)]">
+                        Admin policy inspection is not yet available.
+                      </p>
                     </td>
                   </tr>
                 ))
