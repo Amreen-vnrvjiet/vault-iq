@@ -2,8 +2,9 @@
 
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { Eye, EyeOff, FileKey2, Lock, ScrollText, ShieldCheck, ShieldOff } from "lucide-react";
+import { Eye, EyeOff, ShieldCheck } from "lucide-react";
 import { MockModeBanner } from "@/components/layout/MockModeBanner";
+import { HolographicShield } from "@/components/login/HolographicShield";
 import { Button, FieldLabel, Input } from "@/components/ui/primitives";
 import { useAuth } from "@/hooks/useAuth";
 import { APP_CONFIG } from "@/lib/config";
@@ -52,81 +53,46 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col">
-      <div data-theme="light">
+    <div data-theme="dark" className="login-experience flex min-h-screen flex-col">
+      <div>
         <MockModeBanner />
       </div>
 
       <div className="grid flex-1 lg:grid-cols-12">
-        {/* Left brand panel — dark enterprise security framing */}
-        <section
-          data-theme="dark"
-          className="relative hidden flex-col justify-between overflow-hidden bg-[var(--bg)] p-10 text-[var(--text-primary)] lg:col-span-6 lg:flex xl:p-14"
-        >
-          <div className="pointer-events-none absolute -right-24 -top-24 h-96 w-96 rounded-full bg-[var(--accent)]/10 blur-3xl" />
-          <div className="pointer-events-none absolute -bottom-24 -left-24 h-80 w-80 rounded-full bg-[var(--info)]/10 blur-3xl" />
-
-          <div className="relative flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--accent)] text-[var(--accent-text)] shadow-md">
-              <ShieldCheck className="h-5 w-5" />
-            </div>
+        <section className="login-brand-panel relative hidden flex-col justify-between overflow-hidden lg:col-span-6 lg:flex">
+          <div className="relative z-10 flex items-center gap-3">
+            <div className="login-logo"><ShieldCheck className="h-6 w-6" /></div>
             <div>
-              <p className="text-lg font-semibold tracking-tight">VaultIQ</p>
-              <p className="text-[11px] uppercase tracking-widest text-[var(--text-muted)]">
-                Secure Document Management
-              </p>
+              <p className="text-xl font-semibold tracking-tight">VaultIQ</p>
+              <p className="text-[11px] font-medium uppercase tracking-[0.2em] text-[var(--text-muted)]">Document workspace</p>
             </div>
           </div>
 
-          <div className="relative max-w-lg space-y-6">
-            <h1 className="text-3xl font-semibold leading-tight tracking-tight xl:text-4xl">
-              Cryptographic protection enforced by explicit policy and risk-aware controls.
+          <div className="relative z-10 max-w-xl">
+            <HolographicShield />
+            <p className="mb-3 text-xs font-semibold uppercase tracking-[0.22em] text-[var(--accent)]">VaultIQ workspace</p>
+            <h1 className="text-4xl font-semibold leading-tight tracking-[-0.045em] xl:text-5xl">
+              Your document workspace, in focus.
             </h1>
-            <p className="text-sm leading-relaxed text-[var(--text-secondary)]">
-              VaultIQ combines authenticated document encryption with owner-defined access policies, privacy-minimized behavioural risk intelligence, and traceable audit records.
+            <p className="mt-4 max-w-md text-base leading-relaxed text-[var(--text-secondary)]">
+              Manage documents and review workspace activity in one considered interface.
             </p>
-
-            <div className="grid gap-3 pt-2 sm:grid-cols-2">
-              {[
-                { icon: <Lock className="h-4 w-4" />, title: "AES-256-GCM", desc: "Unique DEK per document; fail-closed decryption." },
-                { icon: <ShieldOff className="h-4 w-4" />, title: "Explicit Deny Wins", desc: "Default deny enforced strictly in the Main Backend." },
-                { icon: <FileKey2 className="h-4 w-4" />, title: "Privacy-Minimized ML", desc: "Risk service never sees files or keys." },
-                { icon: <ScrollText className="h-4 w-4" />, title: "Traceable Audits", desc: "Append-oriented logs linked by correlation ID." },
-              ].map((item) => (
-                <div
-                  key={item.title}
-                  className="rounded-xl border border-[var(--border)] bg-[var(--surface)]/80 p-3.5"
-                >
-                  <div className="mb-1.5 flex items-center gap-2 text-xs font-semibold text-[var(--accent)]">
-                    {item.icon}
-                    <span>{item.title}</span>
-                  </div>
-                  <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">{item.desc}</p>
-                </div>
-              ))}
-            </div>
           </div>
-
-          <p className="relative text-xs text-[var(--text-muted)]">
-            Hybrid workspace: Light enterprise view for employees · Dark security console for administrators
-          </p>
+          <p className="relative text-xs tracking-wide text-[var(--text-muted)]">VaultIQ · Document management</p>
         </section>
 
-        {/* Right login form — clean light surface */}
+        {/* Login form */}
         <section
-          data-theme="light"
-          className="flex items-center justify-center bg-[var(--bg)] px-6 py-12 text-[var(--text-primary)] lg:col-span-6"
+          className="login-form-panel flex items-center justify-center px-5 py-10 text-[var(--text-primary)] sm:px-8 lg:col-span-6"
         >
-          <div className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-8 shadow-[var(--shadow-md)]">
+          <div className="login-glass-card w-full max-w-md p-6 sm:p-9">
             <div className="mb-6 flex items-center gap-2.5 lg:hidden">
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--accent-text)]">
-                <ShieldCheck className="h-5 w-5" />
-              </div>
+              <HolographicShield compact />
               <span className="text-base font-semibold">VaultIQ</span>
             </div>
 
             <div className="mb-6">
-              <h2 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
+              <h2 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)] sm:text-3xl">
                 Sign in to VaultIQ
               </h2>
               <p className="mt-1 text-sm text-[var(--text-secondary)]">
@@ -145,6 +111,7 @@ export default function LoginPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   disabled={submitting}
+                  className="login-field"
                 />
               </div>
 
@@ -159,12 +126,12 @@ export default function LoginPage() {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     disabled={submitting}
-                    className="pr-10"
+                    className="login-field pr-11"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword((prev) => !prev)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    className="login-visibility absolute right-2 top-1/2 -translate-y-1/2"
                     aria-label={showPassword ? "Hide password" : "Show password"}
                   >
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -181,7 +148,7 @@ export default function LoginPage() {
                 </div>
               )}
 
-              <Button type="submit" size="lg" loading={submitting} className="w-full">
+              <Button type="submit" size="lg" loading={submitting} className="login-submit w-full">
                 Sign in
               </Button>
             </form>
