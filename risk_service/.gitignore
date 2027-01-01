@@ -1,0 +1,11 @@
+.venv/
+data/
+__pycache__/
+.pytest_cache/
+.ipynb_checkpoints/
+*.joblib
+*.pkl
+*.parquet
+*.csv
+*.csv.gz
+.env

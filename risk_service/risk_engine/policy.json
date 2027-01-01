@@ -1,0 +1,20 @@
+{
+  "version": "prototype-v1",
+  "anomaly_weight": 0.6,
+  "context_weight": 0.4,
+  "review_at": 40,
+  "deny_at": 70,
+  "sensitivity_points": {"public": 0, "internal": 0, "confidential": 10, "restricted": 15},
+  "count_rules": {
+    "login_attempts_24h": [8, 10, "REPEATED_LOGINS"],
+    "failed_logins_24h": [5, 20, "FAILED_LOGIN_BURST"],
+    "download_requests_10m": [10, 30, "BULK_DOWNLOADS"],
+    "sensitive_requests_10m": [5, 35, "BULK_SENSITIVE_REQUESTS"],
+    "denied_requests_10m": [3, 25, "REPEATED_DENIALS"]
+  },
+  "flag_rules": {
+    "new_device": [15, "NEW_DEVICE"],
+    "after_hours": [10, "AFTER_HOURS"]
+  },
+  "unknown_points": 10
+}

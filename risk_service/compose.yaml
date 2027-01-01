@@ -1,0 +1,24 @@
+services:
+  risk-service:
+    build:
+      context: ..
+      dockerfile: risk_service/Dockerfile
+    environment:
+      VAULTIQ_RISK_SERVICE_TOKEN: ${VAULTIQ_RISK_SERVICE_TOKEN:?Set the shared service credential}
+    volumes:
+      - type: bind
+        source: ./data/api-v1
+        target: /models
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "127.0.0.1:8001:8001"
+    cpus: 2
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/api/v1/risk/readiness', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 45s
