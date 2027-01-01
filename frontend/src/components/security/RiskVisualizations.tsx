@@ -2,6 +2,7 @@
 
 import { AlertTriangle, Info, ShieldAlert } from "lucide-react";
 import { Badge } from "@/components/ui/primitives";
+import { formatRiskScore } from "@/lib/formatters";
 import type { RiskExplanationItem, RiskLevel } from "@/types";
 
 /**
@@ -17,7 +18,8 @@ export function RiskScoreGauge({
   level: RiskLevel;
   simulated?: boolean;
 }) {
-  const clamped = Math.max(0, Math.min(100, Math.round(score)));
+  const clamped = Math.max(0, Math.min(100, score));
+  const formatted = formatRiskScore(clamped);
   const radius = 52;
   const circumference = Math.PI * radius;
   const dashOffset = circumference * (1 - clamped / 100);
@@ -31,7 +33,7 @@ export function RiskScoreGauge({
 
   return (
     <div className="flex flex-col items-center">
-      <svg viewBox="0 0 140 86" className="h-28 w-44" role="img" aria-label={`Risk index ${clamped} out of 100`}>
+      <svg viewBox="0 0 140 86" className="h-28 w-44" role="img" aria-label={`Risk index ${formatted} out of 100`}>
         <path
           d="M 18 70 A 52 52 0 0 1 122 70"
           fill="none"
@@ -53,9 +55,9 @@ export function RiskScoreGauge({
           x="70"
           y="58"
           textAnchor="middle"
-          className="tabular-nums fill-[var(--text-primary)] text-2xl font-semibold"
+          className="tabular-nums fill-[var(--text-primary)] text-xl font-semibold"
         >
-          {clamped}
+          {formatted}
         </text>
         <text
           x="70"
@@ -116,16 +118,22 @@ export function AnomalyScorePair({
 export function ExplanationBarList({
   items,
   methodNote,
+  isModelBacked = false,
 }: {
   items: RiskExplanationItem[];
   methodNote?: string;
+  isModelBacked?: boolean;
 }) {
   const maxAbs = Math.max(...items.map((i) => Math.abs(i.contribution)), 0.01);
 
   return (
     <div className="space-y-3">
       {items.length === 0 ? (
-        <p className="text-xs text-[var(--text-muted)]">No feature explanation available.</p>
+        <p className="text-xs text-[var(--text-muted)]">
+          {isModelBacked
+            ? "Model explanation unavailable for this assessment"
+            : "No feature explanation available."}
+        </p>
       ) : (
         items.map((item) => {
           const widthPct = Math.max(6, (Math.abs(item.contribution) / maxAbs) * 100);

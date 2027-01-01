@@ -61,15 +61,17 @@ def create_app() -> FastAPI:
     ) -> dict:
         db_ok = check_database_health()
         if not settings.risk_service_enabled:
-            risk_status: dict = {"status": "unavailable", "model_ready": False}
+            risk_status: dict = {"status": "unavailable", "model_ready": False, "ready": False}
         else:
-            health_resp = risk_client.check_health()
+            ready_resp = risk_client.check_readiness()
             risk_status = {
-                "status": "ok" if health_resp.status == "ok" and health_resp.model_ready else (
-                    "degraded" if health_resp.status == "ok" else "unavailable"
-                ),
-                "model_ready": health_resp.model_ready,
-                "model_version": health_resp.model_version,
+                "status": "ok" if ready_resp.status == "ok" and ready_resp.ready and ready_resp.model_ready else "unavailable",
+                "ready": ready_resp.ready,
+                "model_ready": ready_resp.model_ready,
+                "contract_version": ready_resp.contract_version,
+                "model_version": ready_resp.model_version,
+                "model_versions": ready_resp.model_versions,
+                "policy_version": ready_resp.policy_version,
             }
         return {
             "main_api": {"status": "ok", "service": settings.app_name},

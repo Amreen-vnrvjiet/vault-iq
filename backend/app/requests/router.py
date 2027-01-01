@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -12,9 +13,11 @@ from sqlalchemy.orm import Session
 
 from app.audit.service import record_audit
 from app.auth.dependencies import AuthenticatedContext, get_auth_context, require_user
+from app.core.config import get_settings
 from app.core.errors import VaultIQError, get_request_id
 from app.core.security import utc_now
 from app.db.models import (
+    AccessPolicy,
     AccessRequest,
     AccessRequestStatus,
     Document,
@@ -23,6 +26,7 @@ from app.db.models import (
     UserRole,
 )
 from app.db.session import get_db
+from app.permissions.visibility import can_view_document
 
 router = APIRouter(prefix="/api/v1", tags=["access-requests"])
 
@@ -42,6 +46,7 @@ class AccessRequestResponse(BaseModel):
     reviewer_name: str | None
     review_note: str | None
     reviewed_at: str | None
+    expires_at: str | None
     created_at: str
 
 
@@ -53,17 +58,32 @@ class CreateAccessRequestPayload(BaseModel):
 class ReviewAccessRequestPayload(BaseModel):
     decision: Literal["approved", "rejected"]
     review_note: str | None = Field(default=None, max_length=1000)
+    expires_in_minutes: int | None = Field(default=None, ge=1, le=1440)
 
 
-def _serialize_request(db: Session, req: AccessRequest) -> AccessRequestResponse:
+def _serialize_request(
+    db: Session,
+    req: AccessRequest,
+    *,
+    viewer: User | None = None,
+) -> AccessRequestResponse:
     doc = db.get(Document, req.document_id)
     requester = db.get(User, req.requester_id)
     reviewer = db.get(User, req.reviewer_id) if req.reviewer_id else None
+    policy = (
+        db.scalar(select(AccessPolicy).where(AccessPolicy.document_id == doc.id))
+        if doc is not None
+        else None
+    )
+    can_see_title = (
+        doc is not None
+        and (viewer is None or can_view_document(db, viewer, doc, policy))
+    )
     return AccessRequestResponse(
         id=str(req.id),
         document_id=str(req.document_id),
-        document_title=doc.title if doc else str(req.document_id),
-        document_sensitivity=doc.sensitivity.value if doc else "internal",
+        document_title=doc.title if (doc is not None and can_see_title) else "Restricted Document",
+        document_sensitivity=doc.sensitivity.value if (doc is not None and can_see_title) else "restricted",
         requester_id=str(req.requester_id),
         requester_name=requester.name if requester else "Unknown",
         requester_department=requester.department.name if requester else "Unknown",
@@ -74,6 +94,7 @@ def _serialize_request(db: Session, req: AccessRequest) -> AccessRequestResponse
         reviewer_name=reviewer.name if reviewer else None,
         review_note=req.review_note,
         reviewed_at=req.reviewed_at.isoformat() if req.reviewed_at else None,
+        expires_at=req.expires_at.isoformat() if req.expires_at else None,
         created_at=req.created_at.isoformat(),
     )
 
@@ -117,7 +138,7 @@ def list_access_requests(
         .limit(page_size)
     ).all()
     return {
-        "items": [_serialize_request(db, r) for r in rows],
+        "items": [_serialize_request(db, r, viewer=current_user) for r in rows],
         "total": total,
         "page": page,
         "page_size": page_size,
@@ -139,6 +160,9 @@ def create_access_request(
 
     doc = db.get(Document, doc_uuid)
     if doc is None:
+        raise VaultIQError(404, "RESOURCE_NOT_FOUND", "Document not found.")
+    policy = db.scalar(select(AccessPolicy).where(AccessPolicy.document_id == doc.id))
+    if not can_view_document(db, ctx.user, doc, policy):
         raise VaultIQError(404, "RESOURCE_NOT_FOUND", "Document not found.")
 
     req = AccessRequest(
@@ -163,7 +187,7 @@ def create_access_request(
     )
     db.commit()
     db.refresh(req)
-    return {"access_request": _serialize_request(db, req)}
+    return {"access_request": _serialize_request(db, req, viewer=ctx.user)}
 
 
 @router.post("/access-requests/{request_id}/review")
@@ -194,10 +218,16 @@ def review_access_request(
     if access_req.status != AccessRequestStatus.PENDING:
         raise VaultIQError(409, "CONFLICT", "This access request has already been reviewed.")
 
+    reviewed_at = utc_now()
     access_req.status = AccessRequestStatus(payload.decision)
     access_req.reviewer_id = ctx.user.id
     access_req.review_note = payload.review_note.strip() if payload.review_note else None
-    access_req.reviewed_at = utc_now()
+    access_req.reviewed_at = reviewed_at
+    if payload.decision == "approved":
+        ttl_minutes = payload.expires_in_minutes or get_settings().approval_grant_ttl_minutes
+        access_req.expires_at = reviewed_at + timedelta(minutes=ttl_minutes)
+    else:
+        access_req.expires_at = None
 
     correlation_id = get_request_id(request)
     record_audit(
@@ -213,6 +243,6 @@ def review_access_request(
     db.commit()
     db.refresh(access_req)
     return {
-        "access_request": _serialize_request(db, access_req),
+        "access_request": _serialize_request(db, access_req, viewer=ctx.user),
         "request_id": correlation_id,
     }

@@ -175,6 +175,10 @@ export default function AdminAlertDetailPage({
                   <ExplanationBarList
                     items={assessment.explanation}
                     methodNote={assessment.explanation_method}
+                    isModelBacked={
+                      assessment.daily_anomaly_score !== null ||
+                      assessment.session_anomaly_score !== null
+                    }
                   />
                 </div>
               </div>

@@ -31,7 +31,7 @@ import {
 } from "@/components/ui/primitives";
 import { useAlertsStream } from "@/hooks/useAlertsStream";
 import { APP_CONFIG } from "@/lib/config";
-import { formatRelativeTime } from "@/lib/formatters";
+import { formatRelativeTime, formatRiskScore } from "@/lib/formatters";
 import { adminService, requestService } from "@/lib/services";
 import type {
   AlertSocketEvent,
@@ -193,7 +193,7 @@ export default function AdminDashboardPage() {
                       <RiskLevelBadge level={alert.severity} />
                     </td>
                     <td className="px-4 py-3 tabular-nums font-mono text-xs text-[var(--text-primary)]">
-                      {alert.risk_score}/100
+                      {formatRiskScore(alert.risk_score)}/100
                     </td>
                     <td className="px-4 py-3">
                       <AlertStatusBadge status={alert.status} />

@@ -13,6 +13,7 @@ from app.auth.dependencies import require_admin, require_user
 from app.core.errors import VaultIQError, get_request_id
 from app.core.security import hash_password, utc_now
 from app.db.models import (
+    AccessPolicy,
     ActivityLog,
     Department,
     Document,
@@ -23,6 +24,7 @@ from app.db.models import (
     UserStatus,
 )
 from app.db.session import get_db
+from app.permissions.visibility import can_view_document
 from app.users.schemas import (
     ActivityEventResponse,
     ActivityListEnvelope,
@@ -73,20 +75,28 @@ def get_my_activity(
     ).all()
 
     doc_ids = {r.document_id for r in rows if r.document_id is not None}
-    doc_titles: dict[uuid.UUID, str] = {}
+    visible_titles: dict[uuid.UUID, str] = {}
     if doc_ids:
-        for doc_id, title in db.execute(
-            select(Document.id, Document.title).where(Document.id.in_(doc_ids))
-        ):
-            doc_titles[doc_id] = title
+        docs_by_id = {
+            d.id: d for d in db.scalars(select(Document).where(Document.id.in_(doc_ids)))
+        }
+        policies_by_doc = {
+            p.document_id: p
+            for p in db.scalars(
+                select(AccessPolicy).where(AccessPolicy.document_id.in_(doc_ids))
+            )
+        }
+        for d_id, doc in docs_by_id.items():
+            if can_view_document(db, current_user, doc, policies_by_doc.get(d_id)):
+                visible_titles[d_id] = doc.title
 
     items = [
         ActivityEventResponse(
             id=str(r.id),
             event_type=r.event_type,
             event_time=r.event_time,
-            document_id=str(r.document_id) if r.document_id else None,
-            document_title=doc_titles.get(r.document_id) if r.document_id else None,
+            document_id=str(r.document_id) if (r.document_id and r.document_id in visible_titles) else None,
+            document_title=visible_titles.get(r.document_id) if r.document_id else None,
             operation=r.operation,
             outcome=r.outcome,
             reason_code=r.reason_code,

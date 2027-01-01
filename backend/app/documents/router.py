@@ -68,9 +68,10 @@ from app.documents.schemas import (
 )
 from app.documents.validators import validate_upload_content
 from app.permissions.engine import PolicyRuleInput, evaluate_access_policy
+from app.permissions.visibility import can_view_document
 from app.risk_client.client import RiskServiceClient, RiskServiceError
-from app.risk_client.features import aggregate_provisional_features
-from app.risk_client.schemas import DocumentRiskMetadata, RiskAssessmentRequest
+from app.risk_client.features import build_risk_context_v2, build_risk_history_v2
+from app.risk_client.schemas import DocumentRiskMetadata, RiskAssessmentRequestV2
 from app.ws.router import alerts_manager
 
 router = APIRouter(prefix="/api/v1/documents", tags=["documents"])
@@ -107,12 +108,15 @@ def _has_approved_request(
     user_id: uuid.UUID,
     operation: str,
 ) -> bool:
+    now_utc = utc_now()
     existing = db.scalar(
         select(AccessRequest.id).where(
             AccessRequest.document_id == document_id,
             AccessRequest.requester_id == user_id,
             AccessRequest.operation == DocumentOperation(operation),
             AccessRequest.status == AccessRequestStatus.APPROVED,
+            AccessRequest.expires_at.is_not(None),
+            AccessRequest.expires_at > now_utc,
         )
     )
     return existing is not None
@@ -250,13 +254,10 @@ def list_documents(
             func.lower(Document.title).like(like) | func.lower(Document.original_filename).like(like)
         )
 
-    total = db.scalar(select(func.count()).select_from(Document).where(*filters)) or 0
     docs = db.scalars(
         select(Document)
         .where(*filters)
         .order_by(Document.updated_at.desc())
-        .offset((page - 1) * page_size)
-        .limit(page_size)
     ).all()
 
     doc_ids = [d.id for d in docs]
@@ -265,10 +266,18 @@ def list_documents(
         for pol in db.scalars(select(AccessPolicy).where(AccessPolicy.document_id.in_(doc_ids))):
             policy_map[pol.document_id] = pol
 
-    items = [
-        _to_document_summary(db, current_user, d, policy_map[d.id])
+    visible_docs = [
+        (d, policy_map[d.id])
         for d in docs
-        if d.id in policy_map
+        if d.id in policy_map and can_view_document(db, current_user, d, policy_map[d.id])
+    ]
+    total = len(visible_docs)
+    start = (page - 1) * page_size
+    page_docs = visible_docs[start : start + page_size]
+
+    items = [
+        _to_document_summary(db, current_user, d, pol)
+        for d, pol in page_docs
     ]
     return DocumentListEnvelope(items=items, total=total, page=page, page_size=page_size)
 
@@ -281,11 +290,19 @@ async def upload_document(
     description: str | None = Form(default=None, max_length=2000),
     sensitivity: SensitivityLevel = Form(...),
     policy: str = Form(...),
+    is_honeyfile: bool = Form(default=False),
     ctx: AuthenticatedContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> DocumentUploadEnvelope:
     settings = get_settings()
     request_id = get_request_id(request)
+
+    if is_honeyfile and ctx.user.role.name != UserRole.ADMIN:
+        raise VaultIQError(
+            403,
+            "FORBIDDEN",
+            "Only an administrator may designate a honeyfile document.",
+        )
 
     try:
         parsed_policy = AccessPolicyInput.model_validate(json.loads(policy))
@@ -332,6 +349,7 @@ async def upload_document(
             algorithm=package.algorithm,
             nonce=package.nonce,
             key_version=package.kek_key_id,
+            is_honeyfile=bool(is_honeyfile),
             status=DocumentStatus.ACTIVE,
         )
         db.add(doc)
@@ -420,6 +438,8 @@ def get_document(
     db: Session = Depends(get_db),
 ) -> DocumentEnvelope:
     doc, policy = _get_doc_and_policy(db, _parse_uuid(document_id))
+    if not can_view_document(db, current_user, doc, policy):
+        raise VaultIQError(404, "RESOURCE_NOT_FOUND", "Document not found.")
     return DocumentEnvelope(document=_to_document_summary(db, current_user, doc, policy))
 
 
@@ -550,28 +570,196 @@ def access_document(
         db.commit()
         raise VaultIQError(403, "POLICY_DENIED", decision.message)
 
-    # Step 5: Behavioural Risk Intelligence Service (advisory restriction ONLY; never grants access).
-    risk_decision_header = "disabled-phase3"
-    if settings.risk_service_enabled:
-        features = aggregate_provisional_features(
+    # Step 4b: Server-controlled honeyfile decoy gate (never cleared by policy or approval).
+    honeyfile_flag: bool | None = (
+        doc.is_honeyfile if isinstance(doc.is_honeyfile, bool) else None
+    )
+
+    if honeyfile_flag is True:
+        event_time = utc_now()
+        risk_assessment_row: RiskAssessment | None = None
+        if settings.risk_service_enabled:
+            try:
+                readiness = risk_client.check_readiness()
+                if readiness.ready and readiness.model_ready and readiness.contract_version == "2.0":
+                    hf_context = build_risk_context_v2(
+                        db,
+                        user_id=ctx.user.id,
+                        current_session_ref=session_ref,
+                        current_device_ref=device_ref,
+                        attempted_action=op_value,  # type: ignore[arg-type]
+                        event_time=event_time,
+                        honeyfile_access=True,
+                        current_document_sensitivity=doc.sensitivity,
+                        current_event_logged=False,
+                        current_outcome="restricted",
+                    )
+                    hf_history = build_risk_history_v2(
+                        db,
+                        user_id=ctx.user.id,
+                        current_session_ref=session_ref,
+                        event_time=event_time,
+                    )
+                    hf_payload = RiskAssessmentRequestV2(
+                        contract_version="2.0",
+                        request_id=request_id,
+                        user_id=ctx.user.employee_code,
+                        session_id=session_ref,
+                        event_time=event_time,
+                        event_type=f"document_{op_value}_request",  # type: ignore[arg-type]
+                        document=DocumentRiskMetadata(
+                            document_id=str(doc.id),
+                            sensitivity=doc.sensitivity.value,  # type: ignore[arg-type]
+                            operation=op_value,  # type: ignore[arg-type]
+                        ),
+                        context=hf_context,
+                        history=hf_history,
+                    )
+                    hf_resp = risk_client.assess(hf_payload)
+                    reasons = list(hf_resp.reason_codes)
+                    if "HONEYFILE_ACCESS" not in reasons:
+                        reasons.append("HONEYFILE_ACCESS")
+                    risk_assessment_row = RiskAssessment(
+                        request_id=hf_resp.request_id,
+                        user_id=ctx.user.id,
+                        daily_anomaly_score=hf_resp.daily_anomaly_score,
+                        session_anomaly_score=hf_resp.session_anomaly_score,
+                        risk_score=hf_resp.risk_score,
+                        risk_level=RiskLevel.HIGH,
+                        recommendation="restrict",
+                        model_version=hf_resp.model_version,
+                        feature_schema_version=hf_resp.feature_schema_version,
+                        reason_codes=reasons,
+                        explanation=[item.model_dump() for item in hf_resp.explanation],
+                        assessed_at=hf_resp.assessed_at,
+                    )
+            except RiskServiceError:
+                risk_assessment_row = None
+
+        if risk_assessment_row is None:
+            risk_assessment_row = RiskAssessment(
+                request_id=request_id,
+                user_id=ctx.user.id,
+                daily_anomaly_score=None,
+                session_anomaly_score=None,
+                risk_score=100.0,
+                risk_level=RiskLevel.HIGH,
+                recommendation="restrict",
+                model_version="policy-honeyfile-gate-v1",
+                feature_schema_version="v1",
+                reason_codes=["HONEYFILE_ACCESS"],
+                explanation=[],
+                assessed_at=event_time,
+            )
+
+        db.add(risk_assessment_row)
+        db.flush()
+        hf_alert = SecurityAlert(
+            user_id=ctx.user.id,
+            document_id=doc.id,
+            risk_assessment_id=risk_assessment_row.id,
+            severity=RiskLevel.HIGH,
+            status=AlertStatus.OPEN,
+        )
+        db.add(hf_alert)
+        record_activity(
             db,
             user_id=ctx.user.id,
-            session_ref=session_ref,
-            session_created_at=ctx.session.created_at,
-            current_device_ref=device_ref,
+            session_id=session_ref,
+            event_type=f"document_{op_value}_request",
+            outcome="restricted",
+            reason_code="HONEYFILE_ACCESS",
+            device_ref=device_ref,
+            document_id=doc.id,
+            operation=op_value,
         )
-        risk_payload = RiskAssessmentRequest(
+        record_audit(
+            db,
+            actor_id=ctx.user.id,
+            action=f"document.access.{op_value}",
+            resource_type="document",
+            resource_id=str(doc.id),
+            outcome="restricted",
+            reason_code="HONEYFILE_ACCESS",
+            correlation_id=request_id,
+        )
+        db.commit()
+        alerts_manager.broadcast_sync(
+            "alert.created",
+            {"alert_id": str(hf_alert.id), "severity": hf_alert.severity.value},
+        )
+        raise VaultIQError(
+            403,
+            "POLICY_DENIED",
+            "Access restricted due to security policy violation. An administrator has been alerted.",
+        )
+
+    # Step 5: Behavioural Risk Intelligence Service (advisory restriction ONLY; never grants access).
+    risk_decision_header = "disabled-phase3"
+    approval_override_used = False
+    if settings.risk_service_enabled:
+        readiness = risk_client.check_readiness()
+        if not (readiness.ready and readiness.model_ready and readiness.contract_version == "2.0"):
+            record_activity(
+                db,
+                user_id=ctx.user.id,
+                session_id=session_ref,
+                event_type=f"document_{op_value}_request",
+                outcome="failed",
+                reason_code="RISK_SERVICE_UNAVAILABLE",
+                device_ref=device_ref,
+                document_id=doc.id,
+                operation=op_value,
+            )
+            record_audit(
+                db,
+                actor_id=ctx.user.id,
+                action=f"document.access.{op_value}",
+                resource_type="document",
+                resource_id=str(doc.id),
+                outcome="failed",
+                reason_code="RISK_SERVICE_UNAVAILABLE",
+                correlation_id=request_id,
+            )
+            db.commit()
+            raise VaultIQError(
+                503,
+                "RISK_SERVICE_UNAVAILABLE",
+                "Risk service is not ready; protected access halted safely.",
+            )
+
+        event_time = utc_now()
+        context = build_risk_context_v2(
+            db,
+            user_id=ctx.user.id,
+            current_session_ref=session_ref,
+            current_device_ref=device_ref,
+            attempted_action=op_value,  # type: ignore[arg-type]
+            event_time=event_time,
+            honeyfile_access=honeyfile_flag,
+            current_document_sensitivity=doc.sensitivity,
+            current_event_logged=False,
+        )
+        history = build_risk_history_v2(
+            db,
+            user_id=ctx.user.id,
+            current_session_ref=session_ref,
+            event_time=event_time,
+        )
+        risk_payload = RiskAssessmentRequestV2(
+            contract_version="2.0",
             request_id=request_id,
             user_id=ctx.user.employee_code,
             session_id=session_ref,
-            event_time=utc_now(),
-            event_type=f"document_{op_value}_request",
+            event_time=event_time,
+            event_type=f"document_{op_value}_request",  # type: ignore[arg-type]
             document=DocumentRiskMetadata(
                 document_id=str(doc.id),
                 sensitivity=doc.sensitivity.value,  # type: ignore[arg-type]
                 operation=op_value,  # type: ignore[arg-type]
             ),
-            features=features,
+            context=context,
+            history=history,
         )
         try:
             risk_resp = risk_client.assess(risk_payload)
@@ -631,46 +819,61 @@ def access_document(
             db.flush()
 
         if risk_resp.recommendation == "step_up":
-            record_activity(
+            has_active_approval = _has_approved_request(
                 db,
-                user_id=ctx.user.id,
-                session_id=session_ref,
-                event_type=f"document_{op_value}_request",
-                outcome="step_up",
-                reason_code="STEP_UP_REQUIRED",
-                device_ref=device_ref,
                 document_id=doc.id,
+                user_id=ctx.user.id,
                 operation=op_value,
             )
-            record_audit(
-                db,
-                actor_id=ctx.user.id,
-                action=f"document.access.{op_value}",
-                resource_type="document",
-                resource_id=str(doc.id),
-                outcome="step_up",
-                reason_code="STEP_UP_REQUIRED",
-                correlation_id=request_id,
-            )
-            db.commit()
-            if alert_created is not None:
-                alerts_manager.broadcast_sync(
-                    "alert.created",
-                    {"alert_id": str(alert_created.id), "severity": alert_created.severity.value},
+            if has_active_approval:
+                approval_override_used = True
+                if alert_created is not None:
+                    db.flush()
+                    alerts_manager.broadcast_sync(
+                        "alert.created",
+                        {"alert_id": str(alert_created.id), "severity": alert_created.severity.value},
+                    )
+            else:
+                record_activity(
+                    db,
+                    user_id=ctx.user.id,
+                    session_id=session_ref,
+                    event_type=f"document_{op_value}_request",
+                    outcome="step_up",
+                    reason_code="STEP_UP_REQUIRED",
+                    device_ref=device_ref,
+                    document_id=doc.id,
+                    operation=op_value,
                 )
-            return JSONResponse(
-                status_code=202,
-                content={
-                    "decision": "step_up",
-                    "request_id": request_id,
-                    "reason_code": "STEP_UP_REQUIRED",
-                    "message": "Additional verification or administrator approval is required before decryption.",
-                    "risk_level": risk_resp.risk_level,
-                    "risk_score": risk_resp.risk_score,
-                    "model_version": risk_resp.model_version,
-                },
-                headers={"X-Request-Id": request_id, "X-Risk-Decision": "step_up"},
-            )
+                record_audit(
+                    db,
+                    actor_id=ctx.user.id,
+                    action=f"document.access.{op_value}",
+                    resource_type="document",
+                    resource_id=str(doc.id),
+                    outcome="step_up",
+                    reason_code="STEP_UP_REQUIRED",
+                    correlation_id=request_id,
+                )
+                db.commit()
+                if alert_created is not None:
+                    alerts_manager.broadcast_sync(
+                        "alert.created",
+                        {"alert_id": str(alert_created.id), "severity": alert_created.severity.value},
+                    )
+                return JSONResponse(
+                    status_code=202,
+                    content={
+                        "decision": "step_up",
+                        "request_id": request_id,
+                        "reason_code": "STEP_UP_REQUIRED",
+                        "message": "Additional verification or administrator approval is required before decryption.",
+                        "risk_level": risk_resp.risk_level,
+                        "risk_score": risk_resp.risk_score,
+                        "model_version": risk_resp.model_version,
+                    },
+                    headers={"X-Request-Id": request_id, "X-Risk-Decision": "step_up"},
+                )
 
         if risk_resp.recommendation == "restrict":
             record_activity(
@@ -751,13 +954,16 @@ def access_document(
             "Authenticated decryption failed. Document integrity could not be verified.",
         ) from exc
 
+    final_reason_code = (
+        "STEP_UP_APPROVED_OVERRIDE" if approval_override_used else decision.reason_code
+    )
     record_activity(
         db,
         user_id=ctx.user.id,
         session_id=session_ref,
         event_type=f"document_{op_value}_request",
         outcome="allowed",
-        reason_code=decision.reason_code,
+        reason_code=final_reason_code,
         device_ref=device_ref,
         document_id=doc.id,
         operation=op_value,
@@ -769,19 +975,22 @@ def access_document(
         resource_type="document",
         resource_id=str(doc.id),
         outcome="allowed",
-        reason_code=decision.reason_code,
+        reason_code=final_reason_code,
         correlation_id=request_id,
     )
     db.commit()
 
     disposition = "attachment" if op_value == "download" else "inline"
+    resp_headers = {
+        "Content-Disposition": f'{disposition}; filename="{doc.original_filename}"',
+        "X-Request-Id": request_id,
+        "X-Risk-Decision": risk_decision_header,
+        "Cache-Control": "no-store",
+    }
+    if approval_override_used:
+        resp_headers["X-Approval-Override"] = "true"
     return Response(
         content=plaintext,
         media_type=doc.content_type,
-        headers={
-            "Content-Disposition": f'{disposition}; filename="{doc.original_filename}"',
-            "X-Request-Id": request_id,
-            "X-Risk-Decision": risk_decision_header,
-            "Cache-Control": "no-store",
-        },
+        headers=resp_headers,
     )
